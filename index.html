@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Transkribering</title>
+<style>
+  :root { font-family: Inter, system-ui, sans-serif; color: #111827; background: #f8fafc; }
+  body { margin: 0; padding: 24px; max-width: 800px; margin-inline: auto; }
+  h1 { font-size: 1.4rem; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+  button { padding: 10px 18px; border: none; border-radius: 8px; font-size: 1rem; cursor: pointer; }
+  #start { background: #2563eb; color: #fff; }
+  #stop { background: #ef4444; color: #fff; }
+  #copy, #download, #clear { background: #e5e7eb; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  select { padding: 8px; border-radius: 8px; border: 1px solid #d1d5db; }
+  #status { font-size: .9rem; color: #6b7280; }
+  #status.rec { color: #dc2626; font-weight: 600; }
+  #output { min-height: 220px; white-space: pre-wrap; line-height: 1.6; font-size: 1rem; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; }
+  .hint { font-size: .85rem; color: #6b7280; margin-top: 12px; }
+  #journal { min-height: 300px; white-space: pre-wrap; line-height: 1.6; font-size: .95rem; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 14px; }
+  #genJournal { background: #059669; color: #fff; }
+  h2 { font-size: 1.1rem; margin-top: 28px; }
+  #translated { min-height: 120px; white-space: pre-wrap; line-height: 1.6; font-size: 1rem; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 8px; padding: 14px; }
+  #translateBtn { background: #7c3aed; color: #fff; }
+  #copyTranslated { background: #e5e7eb; }
+  #pdfBtn { background: #dc2626; color: #fff; }
+  #pdfPreview { margin-top: 16px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; padding: 12px; font-size: .85rem; white-space: pre-wrap; }
+  #referral { min-height: 200px; white-space: pre-wrap; line-height: 1.6; font-size: .95rem; background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 14px; }
+  #genReferral { background: #0891b2; color: #fff; }
+  #copyReferral, #dlReferral { background: #e5e7eb; }
+</style>
+</head>
+<body>
+<h1>🎙️ Transkribering</h1>
+<div class="card">
+  <div class="controls">
+    <button id="start">Starta</button>
+    <button id="stop" disabled>Stoppa</button>
+    <select id="lang">
+      <option value="sv-SE">Svenska</option>
+      <option value="en-US">English (US)</option>
+      <option value="en-GB">English (UK)</option>
+      <option value="nb-NO">Norsk</option>
+      <option value="da-DK">Dansk</option>
+      <option value="de-DE">Deutsch</option>
+      <option value="fa-IR">فارسی (Persiska)</option>
+      <option value="ckb-IQ">کوردی سۆرانی (Kurdiska Sorani)</option>
+      <option value="kmr-TR">Kurdî (latînî) (Kurdiska Latin)</option>
+      <option value="ar-SA">العربية (Arabiska)</option>
+      <option value="tr-TR">Türkçe (Turkiska)</option>
+      <option value="ps-AF">پښتو (Pashto)</option>
+      <option value="fa-AF">دری (Dari)</option>
+    </select>
+    <span id="status">Redo</span>
+  </div>
+  <div id="output" contenteditable="false"></div>
+  <div class="controls" style="margin-top:16px">
+    <button id="copy" disabled>Kopiera</button>
+    <button id="download" disabled>Ladda ner (.txt)</button>
+    <button id="clear">Rensa</button>
+  </div>
+  <p class="hint">Kräver en webbläsare som stöder Web Speech API (Chrome eller Edge). Tillåt mikrofonen när webbläsaren frågar. Ladda ner HTML-filen och öppna den lokalt om förhandsvisningen blockerar mikrofonen.</p>
+</div>
+
+<h2>🌐 Översättning (bas: svenska)</h2>
+<div class="card">
+  <div class="controls">
+    <select id="srcLang">
+      <option value="sv">Svenska (bas)</option>
+      <option value="en">English</option>
+      <option value="nb">Norsk</option>
+      <option value="da">Dansk</option>
+      <option value="de">Deutsch</option>
+      <option value="fa">فارسی</option>
+      <option value="ckb">کوردی سۆرانی</option>
+      <option value="kmr">Kurdî (latînî)</option>
+      <option value="ar">العربية</option>
+      <option value="tr">Türkçe</option>
+      <option value="ps">پښتو</option>
+      <option value="fa-AF">دری</option>
+    </select>
+    <span>→</span>
+    <select id="dstLang">
+      <option value="sv">Svenska (bas)</option>
+      <option value="en">English</option>
+      <option value="nb">Norsk</option>
+      <option value="da">Dansk</option>
+      <option value="de">Deutsch</option>
+      <option value="fa">فارسی</option>
+      <option value="ckb">کوردی سۆرانی</option>
+      <option value="kmr">Kurdî (latînî)</option>
+      <option value="ar">العربية</option>
+      <option value="tr">Türkçe</option>
+      <option value="ps">پښتو</option>
+      <option value="fa-AF">دری</option>
+    </select>
+    <button id="translateBtn">Översätt</button>
+    <button id="copyTranslated" disabled>Kopiera översättning</button>
+  </div>
+  <div id="translated" contenteditable="true"></div>
+  <p class="hint">Översättningen använder ett inbyggt medicinskt lexikon (svenska som bas) och fungerar bäst för vanliga kliniska fraser. Ordmärkta med <code>[?]</code> saknas i lexikonet – granska alltid texten. Du kan redigera resultatet direkt i rutan.</p>
+</div>
+
+<h2>📋 Journalutkast</h2>
+<div class="card">
+  <div class="controls">
+    <button id="genJournal">Skapa journalutkast</button>
+    <button id="copyJournal" disabled>Kopiera journal</button>
+    <button id="dlJournal" disabled>Ladda ner journal (.txt)</button>
+  </div>
+  <div id="journal" contenteditable="true"></div>
+  <p class="hint">Utkastet skapas automatiskt ur transkriberingen med nyckelordsigenkänning. Granska och redigera alltid texten (klicka i rutan) innan den används – den är ett stöd, inte färdig journaltext. Delar som inte finns i transkriberingen markeras "Ej uppgift".</p>
+</div>
+
+<h2>📄 Läkarintyg för sjukpenning (FK 7804)</h2>
+<div class="card">
+  <div class="controls">
+    <button id="pdfBtn">Skapa PDF-intyg</button>
+    <span id="pdfStatus" style="font-size:.9rem;color:#6b7280;"></span>
+  </div>
+  <div id="pdfPreview"></div>
+  <p class="hint">PDF:en följer Försäkringskassans blankett FK 7804 och fylls automatiskt i från journalutkastet. <strong>Alla uppgifter måste granskas och kompletteras av läkare</strong> innan intyget skickas in. Fält som saknar information markeras "Ej uppgift".</p>
+</div>
+
+<h2>📨 Remiss</h2>
+<div class="card">
+  <div class="controls">
+    <select id="referralType">
+      <option value="specialist">Remiss till specialist</option>
+      <option value="rontgen">Remiss till röntgen</option>
+    </select>
+    <input id="referralTo" type="text" placeholder="Mottagare (t.ex. Kardiologkliniken)" style="padding:8px;border-radius:8px;border:1px solid #d1d5db;min-width:200px;" />
+    <button id="genReferral">Skapa remiss</button>
+    <button id="copyReferral" disabled>Kopiera remiss</button>
+    <button id="dlReferral" disabled>Ladda ner (.txt)</button>
+  </div>
+  <div id="referral" contenteditable="true"></div>
+  <p class="hint">Remissen skapas automatiskt från journalutkastet och transkriberingen. Ange mottagare ovan. Granska och komplettera alltid texten innan den skickas – den är ett underlag, inte en färdig remiss. Fält som saknar information markeras "Ej uppgift".</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const output = document.getElementById('output');
+  const statusEl = document.getElementById('status');
+  const startBtn = document.getElementById('start');
+  const stopBtn = document.getElementById('stop');
+  const copyBtn = document.getElementById('copy');
+  const dlBtn = document.getElementById('download');
+  const langSel = document.getElementById('lang');
+
+  if (!SR) {
+    statusEl.textContent = 'Webbläsaren stöder inte Web Speech API. Använd Chrome eller Edge.';
+    startBtn.disabled = true;
+  }
+
+  let rec = null, finalText = '';
+
+  function getText() { return finalText + (rec && rec._interim ? rec._interim : ''); }
+
+  startBtn.onclick = () => {
+    rec = new SR();
+    rec.lang = langSel.value;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec._interim = '';
+
+    rec.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) finalText += t + '\n';
+        else interim += t;
+      }
+      rec._interim = interim;
+      output.textContent = getText();
+      copyBtn.disabled = dlBtn.disabled = false;
+    };
+    rec.onerror = (e) => {
+      statusEl.classList.remove('rec');
+      statusEl.textContent = e.error === 'not-allowed'
+        ? 'Mikrofonåtkomst nekad. Tillåt mikrofon i webbläsaren.'
+        : 'Fel: ' + e.error;
+    };
+    rec.onend = () => {
+      if (rec && rec._running) { try { rec.start(); return; } catch (_) {} }
+      statusEl.classList.remove('rec');
+      statusEl.textContent = 'Stoppad';
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+    };
+    rec._running = true;
+    try { rec.start(); } catch (e) { statusEl.textContent = 'Kunde inte starta: ' + e.message; return; }
+    finalText = ''; rec._interim = ''; output.textContent = '';
+    statusEl.classList.add('rec');
+    statusEl.textContent = 'Spelar in... tala i mikrofonen';
+    startBtn.disabled = true; stopBtn.disabled = false;
+  };
+
+  stopBtn.onclick = () => { if (rec) { rec._running = false; rec.stop(); } };
+
+  copyBtn.onclick = async () => {
+    try { await navigator.clipboard.writeText(output.textContent); copyBtn.textContent = 'Kopierad!'; setTimeout(() => copyBtn.textContent = 'Kopiera', 1200); } catch (_) {}
+  };
+
+  dlBtn.onclick = () => {
+    const blob = new Blob([output.textContent], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'transkribering.txt';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  document.getElementById('clear').onclick = () => {
+    if (rec) { rec._running = false; try { rec.stop(); } catch (_) {} }
+    finalText = ''; output.textContent = '';
+    statusEl.classList.remove('rec');
+    statusEl.textContent = 'Redo';
+    startBtn.disabled = false; stopBtn.disabled = true;
+    copyBtn.disabled = dlBtn.disabled = true;
+  };
+
+  // ---- Översättning (lexikonbaserad, svenska som bas) ----
+  const LEX = {
+    'patient': { en: 'patient', nb: 'pasient', da: 'patient', de: 'Patient', fa: 'بیمار', ckb: 'نەخۆش', kmr: 'nexweş', ar: 'مريض', tr: 'hasta', ps: 'ناروغ', 'fa-AF': 'بیمار' },
+    'läkare': { en: 'doctor', nb: 'lege', da: 'læge', de: 'Arzt', fa: 'پزشک', ckb: 'پزیشک', kmr: 'bijîşk', ar: 'طبيب', tr: 'doktor', ps: 'ډاکټر', 'fa-AF': 'داکتر' },
+    'sjuksköterska': { en: 'nurse', nb: 'sykepleier', da: 'sygeplejerske', de: 'Krankenschwester', fa: 'پرستار', ckb: 'پەرستار', kmr: 'perestar', ar: 'ممرضة', tr: 'hemşire', ps: 'نرس', 'fa-AF': 'نرس' },
+    'smärta': { en: 'pain', nb: 'smerte', da: 'smerte', de: 'Schmerz', fa: 'درد', ckb: 'ئازار', kmr: 'êş', ar: 'ألم', tr: 'ağrı', ps: 'درد', 'fa-AF': 'درد' },
+    'feber': { en: 'fever', nb: 'feber', da: 'feber', de: 'Fieber', fa: 'تب', ckb: 'تایە', kmr: 'ta', ar: 'حمى', tr: 'ateş', ps: 'تبه', 'fa-AF': 'تب' },
+    'hosta': { en: 'cough', nb: 'hoste', da: 'hoste', de: 'Husten', fa: 'سرفه', ckb: 'کۆکە', kmr: 'kuxik', ar: 'سعال', tr: 'öksürük', ps: 'ټوخی', 'fa-AF': 'سرفه' },
+    'huvudvärk': { en: 'headache', nb: 'hodepine', da: 'hovedpine', de: 'Kopfschmerzen', fa: 'سردرد', ckb: 'سەرئێشە', kmr: 'serêş', ar: 'صداع', tr: 'baş ağrısı', ps: 'سر خوږی', 'fa-AF': 'سردرد' },
+    'yrsel': { en: 'dizziness', nb: 'svimmelhet', da: 'svimmelhed', de: 'Schwindel', fa: 'سرگیجه', ckb: 'سەرگێژە', kmr: 'gêj', ar: 'دوخة', tr: 'baş dönmesi', ps: 'سرګرځی', 'fa-AF': 'سرگیجه' },
+    'illamående': { en: 'nausea', nb: 'kvalme', da: 'kvalme', de: 'Übelkeit', fa: 'تهوع', ckb: 'دڵتەنگی', kmr: 'dilxetm', ar: 'غثيان', tr: 'bulantı', ps: 'زړه بدوالی', 'fa-AF': 'تهوع' },
+    'kräkning': { en: 'vomiting', nb: 'oppkast', da: 'opkast', de: 'Erbrechen', fa: 'استفراغ', ckb: 'ڕشانەوە', kmr: 'raşan', ar: 'قيء', tr: 'kusma', ps: 'کانګې', 'fa-AF': 'استفراغ' },
+    'diarré': { en: 'diarrhea', nb: 'diaré', da: 'diaré', de: 'Durchfall', fa: 'اسهال', ckb: 'سکچوون', kmr: 'zirav', ar: 'إسهال', tr: 'ishal', ps: 'اسهال', 'fa-AF': 'اسهال' },
+    'förkylning': { en: 'cold', nb: 'forkjølelse', da: 'forkølelse', de: 'Erkältung', fa: 'سرماخوردگی', ckb: 'سەرمابوون', kmr: 'sar', ar: 'زكام', tr: 'soğuk algınlığı', ps: 'زکام', 'fa-AF': 'سرماخوردگی' },
+    'influensa': { en: 'flu', nb: 'influensa', da: 'influenza', de: 'Grippe', fa: 'آنفولانزا', ckb: 'ئەنفلۆنزا', kmr: 'înfluenza', ar: 'إنفلونزا', tr: 'grip', ps: 'انفلونزا', 'fa-AF': 'آنفولانزا' },
+    'diabetes': { en: 'diabetes', nb: 'diabetes', da: 'diabetes', de: 'Diabetes', fa: 'دیابت', ckb: 'شەکرە', kmr: 'şekir', ar: 'سكري', tr: 'diyabet', ps: 'شکرې', 'fa-AF': 'دیابت' },
+    'astma': { en: 'asthma', nb: 'astma', da: 'astma', de: 'Asthma', fa: 'آسم', ckb: 'ئاسمە', kmr: 'astma', ar: 'ربو', tr: 'astım', ps: 'سُله', 'fa-AF': 'آسم' },
+    'blodtryck': { en: 'blood pressure', nb: 'blodtrykk', da: 'blodtryk', de: 'Blutdruck', fa: 'فشار خون', ckb: 'فشاری خوێن', kmr: 'tansiyona xwînê', ar: 'ضغط الدم', tr: 'tansiyon', ps: 'د وینې فشار', 'fa-AF': 'فشار خون' },
+    'puls': { en: 'pulse', nb: 'puls', da: 'puls', de: 'Puls', fa: 'نبض', ckb: 'لێدان', kmr: 'lêdan', ar: 'نبض', tr: 'nabız', ps: 'نبض', 'fa-AF': 'نبض' },
+    'temperatur': { en: 'temperature', nb: 'temperatur', da: 'temperatur', de: 'Temperatur', fa: 'دما', ckb: 'پلەی گەرمی', kmr: 'germî', ar: 'درجة الحرارة', tr: 'sıcaklık', ps: 'تودوخه', 'fa-AF': 'درجه حرارت' },
+    'vikt': { en: 'weight', nb: 'vekt', da: 'vægt', de: 'Gewicht', fa: 'وزن', ckb: 'کێش', kmr: 'kêş', ar: 'وزن', tr: 'kilo', ps: 'وزن', 'fa-AF': 'وزن' },
+    'längd': { en: 'height', nb: 'høyde', da: 'højde', de: 'Größe', fa: 'قد', ckb: 'باڵا', kmr: 'bilindî', ar: 'طول', tr: 'boy', ps: 'قد', 'fa-AF': 'قد' },
+    'medicin': { en: 'medicine', nb: 'medisin', da: 'medicin', de: 'Medizin', fa: 'دارو', ckb: 'دەرمان', kmr: 'derman', ar: 'دواء', tr: 'ilaç', ps: 'درمل', 'fa-AF': 'دوا' },
+    'tablett': { en: 'tablet', nb: 'tablett', da: 'tablet', de: 'Tablette', fa: 'قرص', ckb: 'حەب', kmr: 'heb', ar: 'قرص', tr: 'tablet', ps: 'ټابلېټ', 'fa-AF': 'قرص' },
+    'insulin': { en: 'insulin', nb: 'insulin', da: 'insulin', de: 'Insulin', fa: 'انسولین', ckb: 'ئینسولین', kmr: 'însulîn', ar: 'أنسولين', tr: 'insülin', ps: 'انسولین', 'fa-AF': 'انسولین' },
+    'blodprov': { en: 'blood test', nb: 'blodprøve', da: 'blodprøve', de: 'Blutprobe', fa: 'آزمایش خون', ckb: 'تاقیکردنەوەی خوێن', kmr: 'testa xwînê', ar: 'تحليل دم', tr: 'kan testi', ps: 'د وینې ازموینه', 'fa-AF': 'آزمایش خون' },
+    'röntgen': { en: 'X-ray', nb: 'røntgen', da: 'røntgen', de: 'Röntgen', fa: 'رادیوگرافی', ckb: 'ڕادیۆگراف', kmr: 'rentgen', ar: 'أشعة سينية', tr: 'röntgen', ps: 'ایکس ری', 'fa-AF': 'اکسری' },
+    'ultraljud': { en: 'ultrasound', nb: 'ultralyd', da: 'ultralyd', de: 'Ultraschall', fa: 'سونوگرافی', ckb: 'سۆنۆگراف', kmr: 'ultrasound', ar: 'موجات فوق صوتية', tr: 'ultrason', ps: 'الټراساؤنډ', 'fa-AF': 'سونوگرافی' },
+    'operation': { en: 'operation', nb: 'operasjon', da: 'operation', de: 'Operation', fa: 'عمل جراحی', ckb: 'نەشتەرگەری', kmr: 'emeliyat', ar: 'عملية جراحية', tr: 'ameliyat', ps: 'عملیات', 'fa-AF': 'عمل جراحی' },
+    'remiss': { en: 'referral', nb: 'henvisning', da: 'henvisning', de: 'Überweisung', fa: 'ارجاع', ckb: 'ڕەوانەکردن', kmr: 'şandin', ar: 'إحالة', tr: 'sevk', ps: 'لیږد', 'fa-AF': 'ارجاع' },
+    'återbesök': { en: 'follow-up', nb: 'gjenbesøk', da: 'genbesøg', de: 'Nachkontrolle', fa: 'ویزیت مجدد', ckb: 'سەردانەوە', kmr: 'dîsa hatina', ar: 'زيارة متابعة', tr: 'kontrol', ps: 'بیا کتنه', 'fa-AF': 'ویزیت مجدد' },
+    'akut': { en: 'acute', nb: 'akutt', da: 'akut', de: 'akut', fa: 'حاد', ckb: 'خێرا', kmr: 'lezgîn', ar: 'حادة', tr: 'akut', ps: 'بیړنی', 'fa-AF': 'عاجل' },
+    'kronisk': { en: 'chronic', nb: 'kronisk', da: 'kronisk', de: 'chronisch', fa: 'مزمن', ckb: 'کۆن', kmr: 'kronîk', ar: 'مزمن', tr: 'kronik', ps: 'مزمن', 'fa-AF': 'مزمن' },
+    'allergi': { en: 'allergy', nb: 'allergi', da: 'allergi', de: 'Allergie', fa: 'حساسیت', ckb: 'هەستیاری', kmr: 'hesasiyet', ar: 'حساسية', tr: 'alerji', ps: 'الرژي', 'fa-AF': 'حساسیت' },
+    'gravida': { en: 'pregnant', nb: 'gravid', da: 'gravid', de: 'schwanger', fa: 'باردار', ckb: 'دووگیان', kmr: 'ducan', ar: 'حامل', tr: 'hamile', ps: 'امیدوار', 'fa-AF': 'حامله' },
+    'rökning': { en: 'smoking', nb: 'røyking', da: 'rygning', de: 'Rauchen', fa: 'سیگار کشیدن', ckb: 'جگەرەکێشان', kmr: 'cerekkêşan', ar: 'تدخين', tr: 'sigara', ps: 'سګرېټ څکول', 'fa-AF': 'سیگار کشیدن' },
+    'alkohol': { en: 'alcohol', nb: 'alkohol', da: 'alkohol', de: 'Alkohol', fa: 'الکل', ckb: 'ئەلکحول', kmr: 'alkol', ar: 'كحول', tr: 'alkol', ps: 'الکول', 'fa-AF': 'الکل' },
+    'träning': { en: 'exercise', nb: 'trening', da: 'træning', de: 'Training', fa: 'ورزش', ckb: 'ڕاهێنان', kmr: 'werziş', ar: 'تمارين', tr: 'egzersiz', ps: 'ورزش', 'fa-AF': 'ورزش' },
+    'kost': { en: 'diet', nb: 'kosthold', da: 'kost', de: 'Ernährung', fa: 'رژیم غذایی', ckb: 'خۆراک', kmr: 'xwarin', ar: 'نظام غذائي', tr: 'beslenme', ps: 'خوراک', 'fa-AF': 'رژیم غذایی' },
+    'ärftlighet': { en: 'heredity', nb: 'arvelighet', da: 'arvelighed', de: 'Erblichkeit', fa: 'وراثت', ckb: 'بۆماوەیی', kmr: 'mîras', ar: 'وراثة', tr: 'kalıtım', ps: 'میراث', 'fa-AF': 'وراثت' },
+    'anamnes': { en: 'history', nb: 'anamnese', da: 'anamnese', de: 'Anamnese', fa: 'شرح حال', ckb: 'ئانامنێز', kmr: 'anamnez', ar: 'تاريخ المرض', tr: 'anamnez', ps: 'انامنیز', 'fa-AF': 'شرح حال' },
+    'status': { en: 'status', nb: 'status', da: 'status', de: 'Status', fa: 'وضعیت', ckb: 'دۆخ', kmr: 'rewş', ar: 'حالة', tr: 'durum', ps: 'حالت', 'fa-AF': 'وضعیت' },
+    'bedömning': { en: 'assessment', nb: 'vurdering', da: 'vurdering', de: 'Beurteilung', fa: 'ارزیابی', ckb: 'هەڵسەنگاندن', kmr: 'nirxandin', ar: 'تقييم', tr: 'değerlendirme', ps: 'ارزونه', 'fa-AF': 'ارزیابی' },
+    'kontaktorsak': { en: 'reason for contact', nb: 'kontaktårsak', da: 'kontaktårsag', de: 'Kontaktgrund', fa: 'دلیل تماس', ckb: 'هۆکاری پەیوەندی', kmr: 'sedema têkiliyê', ar: 'سبب الاتصال', tr: 'başvuru nedeni', ps: 'د اړیکې لامل', 'fa-AF': 'دلیل تماس' },
+    'socialt': { en: 'social', nb: 'sosialt', da: 'socialt', de: 'Soziales', fa: 'اجتماعی', ckb: 'کۆمەڵایەتی', kmr: 'civakî', ar: 'اجتماعي', tr: 'sosyal', ps: 'ټولنیز', 'fa-AF': 'اجتماعی' },
+    'tidigare sjukdomar': { en: 'previous illnesses', nb: 'tidligere sykdommer', da: 'tidligere sygdomme', de: 'frühere Krankheiten', fa: 'بیماری‌های قبلی', ckb: 'نەخۆشیەکانی پێشوو', kmr: 'nexweşiyên berê', ar: 'أمراض سابقة', tr: 'geçmiş hastalıklar', ps: 'مخکینی ناروغۍ', 'fa-AF': 'بیماری‌های قبلی' },
+    'aktuella läkemedel': { en: 'current medications', nb: 'aktuelle medisiner', da: 'aktuelle mediciner', de: 'aktuelle Medikamente', fa: 'داروهای فعلی', ckb: 'دەرمانەکانی ئێستا', kmr: 'dermanên niha', ar: 'الأدوية الحالية', tr: 'güncel ilaçlar', ps: 'اوسني درمل', 'fa-AF': 'داروهای فعلی' },
+    'ej uppgift': { en: 'not reported', nb: 'ikke oppgitt', da: 'ikke oplyst', de: 'nicht angegeben', fa: 'گزارش نشده', ckb: 'پێ نەدراوە', kmr: 'nehatiye dayîn', ar: 'غير مذكور', tr: 'belirtilmedi', ps: 'نه ویل شوی', 'fa-AF': 'گزارش نشده' }
+  };
+
+  const REV = {};
+  for (const [sv, langs] of Object.entries(LEX)) {
+    for (const [lg, word] of Object.entries(langs)) {
+      if (!REV[lg]) REV[lg] = {};
+      REV[lg][word.toLowerCase()] = sv;
+    }
+  }
+
+  function translateText(text, src, dst) {
+    if (src === dst) return text;
+    let map = {};
+    if (src === 'sv') {
+      for (const [sv, langs] of Object.entries(LEX)) {
+        if (langs[dst]) map[sv.toLowerCase()] = langs[dst];
+      }
+    } else if (dst === 'sv') {
+      map = REV[src] || {};
+    } else {
+      const toSv = REV[src] || {};
+      for (const [word, sv] of Object.entries(toSv)) {
+        if (LEX[sv] && LEX[sv][dst]) map[word] = LEX[sv][dst];
+      }
+    }
+    const keys = Object.keys(map).sort((a, b) => b.length - a.length);
+    if (!keys.length) return text + ' [?]';
+    let result = text;
+    for (const key of keys) {
+      const re = new RegExp('\\b' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'gi');
+      result = result.replace(re, (m) => {
+        const tr = map[key];
+        if (m[0] === m[0].toUpperCase()) return tr.charAt(0).toUpperCase() + tr.slice(1);
+        return tr;
+      });
+    }
+    return result;
+  }
+
+  const translateBtn = document.getElementById('translateBtn');
+  const translatedEl = document.getElementById('translated');
+  const copyTranslatedBtn = document.getElementById('copyTranslated');
+  const srcLangSel = document.getElementById('srcLang');
+  const dstLangSel = document.getElementById('dstLang');
+
+  translateBtn.onclick = () => {
+    const src = srcLangSel.value;
+    const dst = dstLangSel.value;
+    const text = output.textContent.trim() || translatedEl.textContent.trim();
+    if (!text) { alert('Transkribera eller skriv text först.'); return; }
+    const res = translateText(text, src, dst);
+    translatedEl.textContent = res;
+    copyTranslatedBtn.disabled = false;
+  };
+
+  copyTranslatedBtn.onclick = async () => {
+    try { await navigator.clipboard.writeText(translatedEl.textContent); copyTranslatedBtn.textContent = 'Kopierad!'; setTimeout(() => copyTranslatedBtn.textContent = 'Kopiera översättning', 1200); } catch (_) {}
+  };
+
+  // ---- Journalutkast ----
+  const journalEl = document.getElementById('journal');
+  const genBtn = document.getElementById('genJournal');
+  const copyJBtn = document.getElementById('copyJournal');
+  const dlJBtn = document.getElementById('dlJournal');
+
+  function sentences(text) {
+    return text.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+  }
+  function findSentences(text, words) {
+    return sentences(text).filter(s =>
+      words.some(w => s.toLowerCase().includes(w))
+    ).join(' ');
+  }
+  function section(name, found, extra) {
+    if (found) return name + ': ' + found + (extra ? ' ' + extra : '');
+    return name + ': Ej uppgift.';
+  }
+
+  genBtn.onclick = () => {
+    const t = output.textContent.trim();
+    if (!t) { alert('Transkribera först.'); return; }
+    const low = t.toLowerCase();
+
+    let age = null, sex = null;
+    const ageM = t.match(/(\d{1,3})\s*(års?|år|årig|årig man|årig kvinna)/i) || t.match(/(\d{1,3})\s*[- ]?\s*(?:man|kvinna)/i);
+    if (ageM) age = ageM[1];
+    if (/\bkvinna\b|\bfru\b|\bhustru\b|\bdamer?\b/i.test(low)) sex = 'kvinna';
+    if (/\bman\b|\bmän\b|\bmake\b|\bherre\b/i.test(low)) sex = sex || 'man';
+    let aktuellt = findSentences(t, ['söker', 'kontakt', 'vill', 'kommer för', 'besvär', 'klagar över', 'smärta', 'ont', 'feber', 'hosta', 'svullna', 'yrsel', 'ont i', 'kräkning', 'diarre', 'urin', 'utslag']);
+    const aktuelltPref = [];
+    if (age) aktuelltPref.push(age + ' år');
+    if (sex) aktuelltPref.push(sex);
+    let aktuelltStr = aktuelltPref.length ? aktuelltPref.join(', ') + '. ' : '';
+    aktuelltStr += aktuellt || 'Patienten söker för (orsak framgår ej av transkriberingen).';
+
+    let kontakt = findSentences(t, ['söker för', 'vill träffa', 'kommer idag för', 'boka', 'kontakt på grund av', 'ber om hjälp', 'söker']);
+
+    let social = [];
+    if (/\bgift\b/.test(low)) social.push('Gift.');
+    if (/\bsambo\b/.test(low)) social.push('Samboende.');
+    if (/\bensam\b|\bbor ensam\b|\bensamstående\b/.test(low)) social.push('Bor ensam.');
+    if (/\bskild\b|\bskiljd\b/.test(low)) social.push('Skiljd.');
+    if (/\bbarn\b|\bbarnen\b|\bbarnet\b/.test(low)) social.push('Barn: finns nämnda i anamnesen.');
+    if (/\bjobb(ar|ar på)?\b|\bpension(\s|är)??\b|\barbetslös\b|\bstuder(ar|ande)?\b/.test(low)) {
+      const j = findSentences(t, ['jobb', 'pension', 'arbetslös', 'studer', 'arbete']);
+      if (j) social.push(j);
+    }
+    let socialStr = social.join(' ') || 'Ej uppgift.';
+
+    let anamnes = [];
+    const tobak = findSentences(t, ['tobak', 'röker', 'cigarett', 'snus', 'snusar', 'vapes', 'slutade röka']);
+    if (tobak) anamnes.push('Tobak: ' + tobak);
+    const alkohol = findSentences(t, ['alkohol', 'vin', 'öl', 'sprit', 'dricker']);
+    if (alkohol) anamnes.push('Alkohol: ' + alkohol);
+    const traning = findSentences(t, ['träning', 'tränar', 'promenerar', 'motion', 'gympa', 'löpning', 'cyklar']);
+    if (traning) anamnes.push('Träning: ' + traning);
+    const kost = findSentences(t, ['kost', 'äter', 'mat', 'vegetarian', 'vegansk', 'diet']);
+    if (kost) anamnes.push('Kost: ' + kost);
+    let anamnesStr = anamnes.length ? anamnes.join('\n') : 'Ej uppgift.';
+
+    let arv = findSentences(t, ['ärftlighet', 'ärver', 'fars', 'möder', 'förälder', 'mor', 'far', 'syskon', 'familj', 'diabetes', 'hjärt', 'cancer', 'stroke', 'högblod'])
+      || 'Ej uppgift.';
+
+    let sjukdomar = findSentences(t, ['diabetes', 'astma', 'kopd', 'hypertoni', 'högblod', 'hjärt', 'kärl', 'cancer', 'epilepsi', 'depression', 'ångest', 'sköldkörtel', 'reumat', 'ledvärk', 'migrän', 'allergi', 'operation', 'sjukdom', 'sjuk', 'sjuknar', 'insulin', 'blodförlust'])
+      || 'Ej uppgift.';
+
+    let lakemedel = findSentences(t, ['läkemedel', 'medicin', 'tabletter', 'tabletter mot', 'piller', 'insulin', 'blodtrycksmedicin', 'smärtstillande', 'alvedon', 'paracetamol', 'ibuprofen', 'waran', 'antibiotika', 'plavix', 'metformin'])
+      || 'Ej uppgift.';
+
+    let statusDelar = [];
+    const bt = t.match(/blodtryck[^.\n]*?(\d{2,3})\s*\/\s*(\d{2,3})/i) || t.match(/(\d{2,3})\s*\/\s*(\d{2,3})\s*(?:blodtryck)?/i);
+    if (bt) statusDelar.push('Blodtryck ' + bt[1] + '/' + bt[2] + ' mmHg.');
+    const puls = t.match(/puls[^.\n]*?(\d{2,3})/i) || t.match(/puls\s*(\d{2,3})/i);
+    if (puls) statusDelar.push('Puls ' + puls[1] + ' slag/min.');
+    const temp = t.match(/(?:temp(?:eratur)?\s*\.?|feber)\s*[^.\n]*?(\d{2}[.,]\d)/i);
+    if (temp) statusDelar.push('Temperatur ' + temp[1] + ' °C.');
+    const spo2 = t.match(/(?:syre|satu?ration|spo2)\s*[^.\n]*?(\d{2,3})\s*(?:%|procent)/i);
+    if (spo2) statusDelar.push('Syresättning (SpO2) ' + spo2[1] + ' %.');
+    const vikt = t.match(/vikt\s*[^.\n]*?(\d{2,3})\s*(?:kg|kilo)/i);
+    if (vikt) statusDelar.push('Vikt ' + vikt[1] + ' kg.');
+    const opav = /\bopåverk?ad\b|\bopåv\b|\bfrisk\b|\bskov\b/i.test(low);
+    if (opav) statusDelar.push('Allmäntillstånd: Opåverkat.');
+    const hjarta = findSentences(t, ['hjärtljud', 'hjärttoner', 'arrytmi', 'takysystol', 'regelbunden', 'galopp']);
+    if (hjarta) statusDelar.push('Hjärta: ' + hjarta);
+    const lungor = findSentences(t, ['lungor', 'andningsljud', 'rales', 'rassel', 'pip', 'kvävningsljud', 'väsande']);
+    if (lungor) statusDelar.push('Lungor: ' + lungor);
+    const buk = findSentences(t, ['buk', 'mjuk', 'palper', 'öm', 'lever', 'milte']);
+    if (buk) statusDelar.push('Buk: ' + buk);
+    const oron = findSentences(t, ['öron', 'trumhinn', 'hörsel', 'öronna']);
+    if (oron) statusDelar.push('Öron: ' + oron);
+    const ogon = findSentences(t, ['ögon', 'konjunktiv', 'pupiller', 'synfält', 'syn']);
+    if (ogon) statusDelar.push('Ögon: ' + ogon);
+    const mun = findSentences(t, ['mun', 'hals', 'svalg', 'tonsill', 'tänder', 'tunga']);
+    if (mun) statusDelar.push('Mun/hals: ' + mun);
+    const hud = findSentences(t, ['hud', 'utslag', 'eksem', 'rodnad']);
+    if (hud) statusDelar.push('Hud: ' + hud);
+    const statusStr = statusDelar.length ? statusDelar.join(' ') : 'Ej uppgift.';
+
+    let bedomning = findSentences(t, ['antagligen', 'misstänker', 'troligen', 'kan vara', 'bedömning', 'tyder på', 'indikation', 'remiss', 'inom kort', 'återkom', 'kontroll'])
+      || 'Ej uppgift. Sista delen av bedömningen kräver läkares egen tolkning.';
+
+    const today = new Date().toLocaleDateString('sv-SE');
+    const journal =
+'JOURNALUTKAST – ' + today + '\n' +
+'Autogenererat ur transkribering – granska innan arkivering.\n\n' +
+'1. KONTAKTORSAK\n' + (kontakt || 'Ej uppgift.') + '\n\n' +
+'2. SOCIALT\n' + socialStr + '\n\n' +
+'3. ANAMNES (levnadsvanor)\n' + anamnesStr + '\n\n' +
+'4. ÄRFTLIGHET\n' + arv + '\n\n' +
+'5. TIDIGARE OCH NUVARANDE SJUKDOMAR\n' + sjukdomar + '\n\n' +
+'6. AKTUELLT\n' + aktuelltStr + '\n\n' +
+'7. AKTUELLA LÄKEMEDEL\n' + lakemedel + '\n\n' +
+'8. STATUS\n' + statusStr + '\n\n' +
+'9. BEDÖMNING\n' + bedomning + '\n';
+
+    journalEl.textContent = journal;
+    copyJBtn.disabled = dlJBtn.disabled = false;
+    journalEl.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  copyJBtn.onclick = async () => {
+    try { await navigator.clipboard.writeText(journalEl.textContent); copyJBtn.textContent = 'Kopierad!'; setTimeout(() => copyJBtn.textContent = 'Kopiera journal', 1200); } catch (_) {}
+  };
+  dlJBtn.onclick = () => {
+    const blob = new Blob([journalEl.textContent], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'journalutkast.txt';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  // ---- Läkarintyg PDF (FK 7804) ----
+  const pdfBtn = document.getElementById('pdfBtn');
+  const pdfStatus = document.getElementById('pdfStatus');
+  const pdfPreview = document.getElementById('pdfPreview');
+
+  function extractField(text, patterns) {
+    for (const p of patterns) {
+      const m = text.match(p);
+      if (m) return m[0].trim();
+    }
+    return null;
+  }
+
+  pdfBtn.onclick = () => {
+    const jText = journalEl.textContent.trim();
+    const tText = output.textContent.trim();
+    if (!jText && !tText) { alert('Skapa journalutkast eller transkribera först.'); return; }
+
+    const full = (jText + '\n' + tText).toLowerCase();
+    let namn = extractField(tText, [/(?:patient(?:en)?\s+(?:heter|är)\s+)([A-ZÅÄÖ][a-zåäö]+(?:\s+[A-ZÅÄÖ][a-zåäö]+)?)/i, /(?:namn[:\s]+)([A-ZÅÄÖ][a-zåäö]+(?:\s+[A-ZÅÄÖ][a-zåäö]+)?)/i]) || 'Ej uppgift';
+    let pnr = extractField(tText, [/(\d{6,8}[-+]\d{4})/, /(\d{10,12})/]) || 'Ej uppgift';
+    let alder = extractField(tText, [/(\d{1,3})\s*(?:år|års|årig)/i]) || 'Ej uppgift';
+    let kon = /\bkvinna\b|\bfru\b|\bhustru\b/i.test(full) ? 'Kvinna' : (/\bman\b|\bmake\b|\bherre\b/i.test(full) ? 'Man' : 'Ej uppgift');
+    let diagnos = extractField(tText, [/([A-Z]\d{2}\.?\d{0,2})/]) || 'Ej uppgift';
+    const sjukdomord = ['diabetes', 'astma', 'hypertoni', 'depression', 'ångest', 'cancer', 'stroke', 'hjärtinfarkt', 'copd', 'kronisk', 'akut', 'infektion', 'fraktur', 'ryggskott', 'migrän', 'allergi'];
+    const funnenSjukdom = sjukdomord.find(s => full.includes(s));
+    if (diagnos === 'Ej uppgift' && funnenSjukdom) diagnos = funnenSjukdom.charAt(0).toUpperCase() + funnenSjukdom.slice(1);
+    let sysselsattning = 'Nuvarande arbete';
+    let yrke = extractField(tText, [/(?:arbetar som|jobbar som|yrke[:\s]+)([a-zåäö\s]+)/i]) || 'Ej uppgift';
+    if (/\barbetslös\b|\barbetssökande\b/i.test(full)) sysselsattning = 'Arbetssökande';
+    if (/\bstuder(ar|ande)\b/i.test(full)) sysselsattning = 'Studier';
+    if (/\bföräldraledig\b/i.test(full)) sysselsattning = 'Föräldraledighet';
+    let funktionsnedsattning = extractField(jText, [/8\.\s*STATUS\s*\n([\s\S]*?)(?=\n\d\.|\n*$)/]) || 'Ej uppgift';
+    let aktivitetsbegransning = extractField(jText, [/6\.\s*AKTUELLT\s*\n([\s\S]*?)(?=\n\d\.|\n*$)/]) || 'Ej uppgift';
+    let behandling = extractField(jText, [/7\.\s*AKTUELLA LÄKEMEDEL\s*\n([\s\S]*?)(?=\n\d\.|\n*$)/]) || 'Ej uppgift';
+    let bedomning = extractField(jText, [/9\.\s*BEDÖMNING\s*\n([\s\S]*?)(?=\n\d\.|\n*$)/]) || 'Ej uppgift';
+    let nedsattGrad = extractField(tText, [/(\d{1,3})\s*(?:%|procent)/]) || '100';
+    let franDatum = extractField(tText, [/(?:från|from)\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\s*\d{4})/i]) || new Date().toISOString().slice(0,10);
+    let tillDatum = extractField(tText, [/(?:till|to)\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\s*\d{4})/i]) || '';
+    let prognos = 'Prognosen för återgång i nuvarande sysselsättning är svårbedömd.';
+    if (/återgå helt/i.test(full)) prognos = 'Patienten förväntas kunna återgå helt i nuvarande sysselsättning.';
+    if (/inte kunna återgå/i.test(full)) prognos = 'Patienten förväntas inte kunna återgå helt i nuvarande sysselsättning.';
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+    const pageW = doc.internal.pageSize.getWidth();
+    const margin = 15;
+    let y = 20;
+
+    function addLine(text, opts = {}) {
+      const size = opts.size || 10;
+      const bold = opts.bold || false;
+      const maxWidth = opts.maxWidth || (pageW - margin * 2);
+      doc.setFontSize(size);
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      const lines = doc.splitTextToSize(text, maxWidth);
+      for (const line of lines) {
+        if (y > 280) { doc.addPage(); y = 20; }
+        doc.text(line, margin, y);
+        y += size * 0.5 + 2;
+      }
+    }
+
+    addLine('LÄKARINTYG FÖR SJUKPENNING', { size: 14, bold: true });
+    addLine('FK 7804 (007 F 001) – Fastställd av Försäkringskassan i samråd med Socialstyrelsen', { size: 8 });
+    addLine('UTKAST – granska och komplettera innan inskickande', { size: 9, bold: true });
+    y += 4;
+
+    addLine('1. PATIENTUPPGIFTER', { size: 11, bold: true });
+    addLine('Patientens namn: ' + namn);
+    addLine('Personnummer: ' + pnr);
+    addLine('Ålder: ' + alder + '   Kön: ' + kon);
+    y += 3;
+
+    addLine('2. INTYGET ÄR BASERAT PÅ', { size: 11, bold: true });
+    addLine('☐ Min undersökning vid fysiskt vårdmöte   ☐ Min undersökning vid digitalt vårdmöte');
+    addLine('☐ Min telefonkontakt med patienten   ☐ Journaluppgifter från den   ☐ Annat');
+    addLine('Datum: ' + new Date().toLocaleDateString('sv-SE'));
+    y += 3;
+
+    addLine('3. I RELATION TILL VILKEN SYSSELSÄTTNING BEDÖMER DU ARBETSFÖRMÅGAN?', { size: 11, bold: true });
+    addLine('☐ Nuvarande arbete – Ange yrke och arbetsuppgifter: ' + yrke);
+    addLine('☐ Arbetssökande   ☐ Föräldraledighet   ☐ Studier');
+    addLine('Vald sysselsättning: ' + sysselsattning);
+    y += 3;
+
+    addLine('4. DIAGNOS/DIAGNOSER FÖR SJUKDOM SOM ORSAKAR NEDSATT ARBETSFÖRMÅGA', { size: 11, bold: true });
+    addLine('Diagnoskod enligt ICD-10 SE: ' + diagnos);
+    y += 3;
+
+    addLine('5. FUNKTIONSNEDSÄTTNING', { size: 11, bold: true });
+    addLine(funktionsnedsattning);
+    y += 3;
+
+    addLine('6. AKTIVITETSBEGRÄNSNING', { size: 11, bold: true });
+    addLine(aktivitetsbegransning);
+    y += 3;
+
+    addLine('7. MEDICINSK BEHANDLING', { size: 11, bold: true });
+    addLine(behandling);
+    y += 3;
+
+    addLine('8. MIN BEDÖMNING AV PATIENTENS NEDSÄTTNING AV ARBETSFÖRMÅGAN', { size: 11, bold: true });
+    addLine('Nedsättningsgrad: ' + nedsattGrad + ' %');
+    addLine('Från och med: ' + franDatum + '   Till och med: ' + (tillDatum || 'Ej uppgift'));
+    y += 3;
+
+    addLine('9. PROGNOS FÖR ARBETSFÖRMÅGA UTIFRÅN AKTUELLT UNDERSÖKNINGSTILLFÄLLE', { size: 11, bold: true });
+    addLine(prognos);
+    y += 3;
+
+    addLine('10. ÅTGÄRDER SOM KAN FRÄMJA ÅTERGÅNGEN I ARBETE', { size: 11, bold: true });
+    addLine('Ej uppgift – kompletteras av läkare.');
+    y += 3;
+
+    addLine('11. ÖVRIGA UPPLYSNINGAR', { size: 11, bold: true });
+    addLine(bedomning);
+    y += 3;
+
+    addLine('12. KONTAKT MED FÖRSÄKRINGSKASSAN', { size: 11, bold: true });
+    addLine('☐ Jag önskar att Försäkringskassan kontaktar mig.');
+    y += 3;
+
+    addLine('13. UNDERSKRIFT', { size: 11, bold: true });
+    addLine('Datum: ____________________');
+    addLine('Läkarens namnteckning: ____________________');
+    addLine('Namnförtydligande: ____________________');
+    addLine('Befattning: ____________________');
+    addLine('Eventuell specialistkompetens: ____________________');
+    addLine('Läkarens HSA-id: ____________________');
+    addLine('Arbetsplatskod: ____________________');
+    addLine('Vårdenhetens namn, adress och telefon: ____________________');
+    y += 4;
+
+    addLine('Detta är ett automatiskt genererat utkast. Alla uppgifter måste granskas, kompletteras och signeras av läkare innan intyget skickas till Försäkringskassan.', { size: 8, bold: true });
+
+    const filename = 'lakarintyg_sjukpenning_FK7804_' + new Date().toISOString().slice(0,10) + '.pdf';
+    doc.save(filename);
+
+    pdfPreview.textContent = 'PDF skapad: ' + filename + '\n\nSammanfattning av ifyllda fält:\n' +
+      'Patient: ' + namn + ' (' + pnr + ')\n' +
+      'Ålder/kön: ' + alder + ' / ' + kon + '\n' +
+      'Sysselsättning: ' + sysselsattning + '\n' +
+      'Diagnos: ' + diagnos + '\n' +
+      'Nedsättning: ' + nedsattGrad + '% från ' + franDatum + (tillDatum ? ' till ' + tillDatum : '') + '\n' +
+      'Prognos: ' + prognos;
+    pdfStatus.textContent = 'PDF nedladdad!';
+    setTimeout(() => pdfStatus.textContent = '', 3000);
+  };
+
+  // ---- Remiss (specialist / röntgen) ----
+  const referralEl = document.getElementById('referral');
+  const genReferralBtn = document.getElementById('genReferral');
+  const copyReferralBtn = document.getElementById('copyReferral');
+  const dlReferralBtn = document.getElementById('dlReferral');
+  const referralTypeSel = document.getElementById('referralType');
+  const referralToInput = document.getElementById('referralTo');
+
+  function extractJournalSection(journal, sectionNum) {
+    const re = new RegExp(sectionNum + '\\.\\s*([^\\n]+)\\n([\\s\\S]*?)(?=\\n\\d\\.|$)', 'i');
+    const m = journal.match(re);
+    return m ? m[2].trim() : null;
+  }
+
+  genReferralBtn.onclick = () => {
+    const jText = journalEl.textContent.trim();
+    const tText = output.textContent.trim();
+    if (!jText && !tText) { alert('Skapa journalutkast eller transkribera först.'); return; }
+
+    const type = referralTypeSel.value;
+    const mottagare = referralToInput.value.trim() || (type === 'specialist' ? 'Specialistmottagning' : 'Röntgenavdelning');
+    const full = (jText + '\n' + tText).toLowerCase();
+
+    // Extrahera patientuppgifter
+    let namn = extractField(tText, [/(?:patient(?:en)?\s+(?:heter|är)\s+)([A-ZÅÄÖ][a-zåäö]+(?:\s+[A-ZÅÄÖ][a-zåäö]+)?)/i, /(?:namn[:\s]+)([A-ZÅÄÖ][a-zåäö]+(?:\s+[A-ZÅÄÖ][a-zåäö]+)?)/i]) || 'Ej uppgift';
+    let pnr = extractField(tText, [/(\d{6,8}[-+]\d{4})/, /(\d{10,12})/]) || 'Ej uppgift';
+    let alder = extractField(tText, [/(\d{1,3})\s*(?:år|års|årig)/i]) || 'Ej uppgift';
+    let kon = /\bkvinna\b|\bfru\b|\bhustru\b/i.test(full) ? 'Kvinna' : (/\bman\b|\bmake\b|\bherre\b/i.test(full) ? 'Man' : 'Ej uppgift');
+
+    // Hämta journaldelar
+    let kontaktorsak = extractJournalSection(jText, 1) || findSentences(tText, ['söker', 'besvär', 'klagar', 'smärta', 'ont']) || 'Ej uppgift';
+    let anamnes = extractJournalSection(jText, 3) || findSentences(tText, ['anamnes', 'tobak', 'alkohol', 'träning', 'kost']) || 'Ej uppgift';
+    let tidigareSjukdomar = extractJournalSection(jText, 5) || findSentences(tText, ['diabetes', 'astma', 'hypertoni', 'cancer', 'operation', 'sjukdom']) || 'Ej uppgift';
+    let aktuellt = extractJournalSection(jText, 6) || findSentences(tText, ['feber', 'hosta', 'smärta', 'yrsel', 'kräkning', 'diarré', 'utslag']) || 'Ej uppgift';
+    let lakemedel = extractJournalSection(jText, 7) || findSentences(tText, ['medicin', 'tablett', 'insulin', 'läkemedel', 'alvedon', 'paracetamol']) || 'Ej uppgift';
+    let status = extractJournalSection(jText, 8) || findSentences(tText, ['blodtryck', 'puls', 'temperatur', 'lungor', 'hjärta', 'buk', 'hud']) || 'Ej uppgift';
+    let bedomning = extractJournalSection(jText, 9) || findSentences(tText, ['misstänker', 'bedömning', 'tyder på', 'antagligen', 'troligen']) || 'Ej uppgift';
+
+    const today = new Date().toLocaleDateString('sv-SE');
+    let remiss = '';
+
+    if (type === 'specialist') {
+      remiss =
+'REMISS TILL SPECIALIST\n' +
+'Datum: ' + today + '\n' +
+'Från: Primärvård / Allmänmedicin\n' +
+'Till: ' + mottagare + '\n\n' +
+'PATIENTUPPGIFTER\n' +
+'Namn: ' + namn + '\n' +
+'Personnummer: ' + pnr + '\n' +
+'Ålder: ' + alder + '   Kön: ' + kon + '\n\n' +
+'FRÅGESTÄLLNING / KONTAKTORSAK\n' + kontaktorsak + '\n\n' +
+'ANAMNES (LEVNADSVANOR)\n' + anamnes + '\n\n' +
+'TIDIGARE OCH NUVARANDE SJUKDOMAR\n' + tidigareSjukdomar + '\n\n' +
+'AKTUELLT\n' + aktuellt + '\n\n' +
+'AKTUELLA LÄKEMEDEL\n' + lakemedel + '\n\n' +
+'STATUS\n' + status + '\n\n' +
+'BEDÖMNING / FRÅGESTÄLLNING TILL SPECIALIST\n' + bedomning + '\n\n' +
+'ÖNSKAD ÅTGÄRD\n' +
+'Vänligen bedöm och åtgärda enligt ovan. Återkoppla gärna med svar och eventuella vidare rekommendationer.\n\n' +
+'Med vänlig hälsning\n' +
+'[Läkarens namn, befattning, vårdenhet, telefon]\n';
+    } else {
+      // Röntgenremiss – fokus på frågeställning och undersökning
+      const modalitet = extractField(tText, [/(röntgen|ultraljud|dt|ct|mrt|mr|skiktröntgen|magnetkamera)/i]) || 'Konventionell röntgen (eller enligt frågeställning)';
+      const kroppsdel = extractField(tText, [/(bröstkorg|lungor|buk|bäcken|rygg|hals|skalle|extremitet|arm|ben|knä|höft|axel|hand|fot|nacke|hjärta)/i]) || 'Ej uppgift';
+      remiss =
+'REMISS TILL RÖNTGEN\n' +
+'Datum: ' + today + '\n' +
+'Från: Primärvård / Allmänmedicin\n' +
+'Till: ' + mottagare + '\n\n' +
+'PATIENTUPPGIFTER\n' +
+'Namn: ' + namn + '\n' +
+'Personnummer: ' + pnr + '\n' +
+'Ålder: ' + alder + '   Kön: ' + kon + '\n\n' +
+'FRÅGESTÄLLNING / INDIKATION\n' + kontaktorsak + '\n\n' +
+'ANAMNES (KORT)\n' + anamnes + '\n\n' +
+'AKTUELLT\n' + aktuellt + '\n\n' +
+'TIDIGARE SJUKDOMAR / OPERATIONER\n' + tidigareSjukdomar + '\n\n' +
+'STATUS (RELEVANT)\n' + status + '\n\n' +
+'ÖNSKAD UNDERSÖKNING\n' +
+'Modalitet: ' + modalitet + '\n' +
+'Kroppsdel/område: ' + kroppsdel + '\n' +
+'Frågeställning: ' + bedomning + '\n\n' +
+'ÖVRIGT\n' +
+'Eventuell tidigare bilddiagnostik: Ej uppgift.\n' +
+'Graviditet: ' + (/\bgravida?\b/i.test(full) ? 'Ja – anges i journal.' : 'Nej / Ej uppgift.') + '\n' +
+'Allergi: ' + (/\ballergi\b/i.test(full) ? 'Ja – anges i journal.' : 'Nej / Ej uppgift.') + '\n\n' +
+'Med vänlig hälsning\n' +
+'[Läkarens namn, befattning, vårdenhet, telefon]\n';
+    }
+
+    referralEl.textContent = remiss;
+    copyReferralBtn.disabled = dlReferralBtn.disabled = false;
+    referralEl.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  copyReferralBtn.onclick = async () => {
+    try { await navigator.clipboard.writeText(referralEl.textContent); copyReferralBtn.textContent = 'Kopierad!'; setTimeout(() => copyReferralBtn.textContent = 'Kopiera remiss', 1200); } catch (_) {}
+  };
+
+  dlReferralBtn.onclick = () => {
+    const type = referralTypeSel.value;
+    const blob = new Blob([referralEl.textContent], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (type === 'specialist' ? 'remiss_specialist_' : 'remiss_rontgen_') + new Date().toISOString().slice(0,10) + '.txt';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+</script>
+</body>
+</html>

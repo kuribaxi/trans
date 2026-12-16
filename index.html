@@ -15,7 +15,7 @@
   #stop { background: #ef4444; color: #fff; }
   #copy, #download, #clear { background: #e5e7eb; }
   button:disabled { opacity: .5; cursor: not-allowed; }
-  select { padding: 8px; border-radius: 8px; border: 1px solid #d1d5db; }
+  select, input[type="text"] { padding: 8px; border-radius: 8px; border: 1px solid #d1d5db; font-size: 1rem; }
   #status { font-size: .9rem; color: #6b7280; }
   #status.rec { color: #dc2626; font-weight: 600; }
   #output { min-height: 220px; white-space: pre-wrap; line-height: 1.6; font-size: 1rem; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; }
@@ -62,7 +62,7 @@
     <button id="download" disabled>Ladda ner (.txt)</button>
     <button id="clear">Rensa</button>
   </div>
-  <p class="hint">Kräver en webbläsare som stöder Web Speech API (Chrome eller Edge). Tillåt mikrofonen när webbläsaren frågar. Ladda ner HTML-filen och öppna den lokalt om förhandsvisningen blockerar mikrofonen.</p>
+  <p class="hint">Kräver Chrome eller Edge. Tillåt mikrofonen. Om fel "network" visas: kontrollera internet/VPN eller öppna via HTTPS/localhost.</p>
 </div>
 
 <h2>🌐 Översättning (bas: svenska)</h2>
@@ -101,7 +101,7 @@
     <button id="copyTranslated" disabled>Kopiera översättning</button>
   </div>
   <div id="translated" contenteditable="true"></div>
-  <p class="hint">Översättningen använder ett inbyggt medicinskt lexikon (svenska som bas) och fungerar bäst för vanliga kliniska fraser. Ordmärkta med <code>[?]</code> saknas i lexikonet – granska alltid texten. Du kan redigera resultatet direkt i rutan.</p>
+  <p class="hint">Översättningen använder ett inbyggt medicinskt lexikon (svenska som bas). Ordmärkta med <code>[?]</code> saknas i lexikonet – granska alltid texten.</p>
 </div>
 
 <h2>📋 Journalutkast</h2>
@@ -112,7 +112,7 @@
     <button id="dlJournal" disabled>Ladda ner journal (.txt)</button>
   </div>
   <div id="journal" contenteditable="true"></div>
-  <p class="hint">Utkastet skapas automatiskt ur transkriberingen med nyckelordsigenkänning. Granska och redigera alltid texten (klicka i rutan) innan den används – den är ett stöd, inte färdig journaltext. Delar som inte finns i transkriberingen markeras "Ej uppgift".</p>
+  <p class="hint">Utkastet skapas automatiskt ur transkriberingen med nyckelordsigenkänning. Granska och redigera alltid texten innan den används.</p>
 </div>
 
 <h2>📄 Läkarintyg för sjukpenning (FK 7804)</h2>
@@ -122,7 +122,7 @@
     <span id="pdfStatus" style="font-size:.9rem;color:#6b7280;"></span>
   </div>
   <div id="pdfPreview"></div>
-  <p class="hint">PDF:en följer Försäkringskassans blankett FK 7804 och fylls automatiskt i från journalutkastet. <strong>Alla uppgifter måste granskas och kompletteras av läkare</strong> innan intyget skickas in. Fält som saknar information markeras "Ej uppgift".</p>
+  <p class="hint">PDF:en följer Försäkringskassans blankett FK 7804 och fylls automatiskt i från journalutkastet. <strong>Alla uppgifter måste granskas och kompletteras av läkare</strong> innan intyget skickas in.</p>
 </div>
 
 <h2>📨 Remiss</h2>
@@ -132,13 +132,13 @@
       <option value="specialist">Remiss till specialist</option>
       <option value="rontgen">Remiss till röntgen</option>
     </select>
-    <input id="referralTo" type="text" placeholder="Mottagare (t.ex. Kardiologkliniken)" style="padding:8px;border-radius:8px;border:1px solid #d1d5db;min-width:200px;" />
+    <input id="referralTo" type="text" placeholder="Mottagare (t.ex. Kardiologkliniken)" style="min-width:200px;" />
     <button id="genReferral">Skapa remiss</button>
     <button id="copyReferral" disabled>Kopiera remiss</button>
     <button id="dlReferral" disabled>Ladda ner (.txt)</button>
   </div>
   <div id="referral" contenteditable="true"></div>
-  <p class="hint">Remissen skapas automatiskt från journalutkastet och transkriberingen. Ange mottagare ovan. Granska och komplettera alltid texten innan den skickas – den är ett underlag, inte en färdig remiss. Fält som saknar information markeras "Ej uppgift".</p>
+  <p class="hint">Remissen skapas automatiskt från journalutkastet och transkriberingen. Ange mottagare ovan. Granska och komplettera alltid texten innan den skickas.</p>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -157,16 +157,20 @@
     startBtn.disabled = true;
   }
 
-  let rec = null, finalText = '';
+  // ---- Fixad inspelningslogik ----
+  let rec = null, finalText = '', isRecording = false;
 
   function getText() { return finalText + (rec && rec._interim ? rec._interim : ''); }
 
   startBtn.onclick = () => {
+    if (isRecording) return;
+
     rec = new SR();
     rec.lang = langSel.value;
     rec.continuous = true;
     rec.interimResults = true;
     rec._interim = '';
+    rec._shouldRestart = true;
 
     rec.onresult = (e) => {
       let interim = '';
@@ -179,31 +183,74 @@
       output.textContent = getText();
       copyBtn.disabled = dlBtn.disabled = false;
     };
+
     rec.onerror = (e) => {
       statusEl.classList.remove('rec');
-      statusEl.textContent = e.error === 'not-allowed'
-        ? 'Mikrofonåtkomst nekad. Tillåt mikrofon i webbläsaren.'
-        : 'Fel: ' + e.error;
+      if (e.error === 'not-allowed') {
+        statusEl.textContent = 'Mikrofonåtkomst nekad. Tillåt mikrofon i webbläsaren.';
+      } else if (e.error === 'network') {
+        const isSecure = location.protocol === 'https:' || location.hostname === 'localhost';
+        statusEl.textContent = isSecure
+          ? 'Nätverksfel: kan inte ansluta till rösttjänsten. Kontrollera nätverk/VPN eller byt webbläsare.'
+          : 'Öppna sidan via HTTPS eller localhost för att använda röstigenkänning.';
+      } else {
+        statusEl.textContent = 'Fel: ' + e.error;
+      }
+      isRecording = false;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
     };
+
     rec.onend = () => {
-      if (rec && rec._running) { try { rec.start(); return; } catch (_) {} }
+      // Starta bara om igen om vi fortfarande vill spela in
+      if (isRecording && rec && rec._shouldRestart) {
+        try { rec.start(); return; } catch (_) {}
+      }
+      isRecording = false;
       statusEl.classList.remove('rec');
       statusEl.textContent = 'Stoppad';
       startBtn.disabled = false;
       stopBtn.disabled = true;
     };
-    rec._running = true;
-    try { rec.start(); } catch (e) { statusEl.textContent = 'Kunde inte starta: ' + e.message; return; }
-    finalText = ''; rec._interim = ''; output.textContent = '';
-    statusEl.classList.add('rec');
-    statusEl.textContent = 'Spelar in... tala i mikrofonen';
-    startBtn.disabled = true; stopBtn.disabled = false;
+
+    finalText = '';
+    rec._interim = '';
+    output.textContent = '';
+    isRecording = true;
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+
+    try {
+      rec.start();
+      statusEl.classList.add('rec');
+      statusEl.textContent = 'Spelar in... tala i mikrofonen';
+    } catch (e) {
+      isRecording = false;
+      statusEl.textContent = 'Kunde inte starta: ' + e.message;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+    }
   };
 
-  stopBtn.onclick = () => { if (rec) { rec._running = false; rec.stop(); } };
+  stopBtn.onclick = () => {
+    if (rec && isRecording) {
+      rec._shouldRestart = false;
+      isRecording = false;
+      try { rec.stop(); } catch (_) {}
+      setTimeout(() => { try { rec.abort(); } catch (_) {} }, 300);
+    }
+    statusEl.classList.remove('rec');
+    statusEl.textContent = 'Stoppad';
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+  };
 
   copyBtn.onclick = async () => {
-    try { await navigator.clipboard.writeText(output.textContent); copyBtn.textContent = 'Kopierad!'; setTimeout(() => copyBtn.textContent = 'Kopiera', 1200); } catch (_) {}
+    try {
+      await navigator.clipboard.writeText(output.textContent);
+      copyBtn.textContent = 'Kopierad!';
+      setTimeout(() => copyBtn.textContent = 'Kopiera', 1200);
+    } catch (_) {}
   };
 
   dlBtn.onclick = () => {
@@ -216,11 +263,18 @@
   };
 
   document.getElementById('clear').onclick = () => {
-    if (rec) { rec._running = false; try { rec.stop(); } catch (_) {} }
-    finalText = ''; output.textContent = '';
+    if (rec && isRecording) {
+      rec._shouldRestart = false;
+      isRecording = false;
+      try { rec.stop(); } catch (_) {}
+      setTimeout(() => { try { rec.abort(); } catch (_) {} }, 300);
+    }
+    finalText = '';
+    output.textContent = '';
     statusEl.classList.remove('rec');
     statusEl.textContent = 'Redo';
-    startBtn.disabled = false; stopBtn.disabled = true;
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
     copyBtn.disabled = dlBtn.disabled = true;
   };
 
@@ -328,7 +382,11 @@
   };
 
   copyTranslatedBtn.onclick = async () => {
-    try { await navigator.clipboard.writeText(translatedEl.textContent); copyTranslatedBtn.textContent = 'Kopierad!'; setTimeout(() => copyTranslatedBtn.textContent = 'Kopiera översättning', 1200); } catch (_) {}
+    try {
+      await navigator.clipboard.writeText(translatedEl.textContent);
+      copyTranslatedBtn.textContent = 'Kopierad!';
+      setTimeout(() => copyTranslatedBtn.textContent = 'Kopiera översättning', 1200);
+    } catch (_) {}
   };
 
   // ---- Journalutkast ----
@@ -344,10 +402,6 @@
     return sentences(text).filter(s =>
       words.some(w => s.toLowerCase().includes(w))
     ).join(' ');
-  }
-  function section(name, found, extra) {
-    if (found) return name + ': ' + found + (extra ? ' ' + extra : '');
-    return name + ': Ej uppgift.';
   }
 
   genBtn.onclick = () => {
@@ -453,8 +507,13 @@
   };
 
   copyJBtn.onclick = async () => {
-    try { await navigator.clipboard.writeText(journalEl.textContent); copyJBtn.textContent = 'Kopierad!'; setTimeout(() => copyJBtn.textContent = 'Kopiera journal', 1200); } catch (_) {}
+    try {
+      await navigator.clipboard.writeText(journalEl.textContent);
+      copyJBtn.textContent = 'Kopierad!';
+      setTimeout(() => copyJBtn.textContent = 'Kopiera journal', 1200);
+    } catch (_) {}
   };
+
   dlJBtn.onclick = () => {
     const blob = new Blob([journalEl.textContent], { type: 'text/plain;charset=utf-8' });
     const a = document.createElement('a');
@@ -637,13 +696,11 @@
     const mottagare = referralToInput.value.trim() || (type === 'specialist' ? 'Specialistmottagning' : 'Röntgenavdelning');
     const full = (jText + '\n' + tText).toLowerCase();
 
-    // Extrahera patientuppgifter
     let namn = extractField(tText, [/(?:patient(?:en)?\s+(?:heter|är)\s+)([A-ZÅÄÖ][a-zåäö]+(?:\s+[A-ZÅÄÖ][a-zåäö]+)?)/i, /(?:namn[:\s]+)([A-ZÅÄÖ][a-zåäö]+(?:\s+[A-ZÅÄÖ][a-zåäö]+)?)/i]) || 'Ej uppgift';
     let pnr = extractField(tText, [/(\d{6,8}[-+]\d{4})/, /(\d{10,12})/]) || 'Ej uppgift';
     let alder = extractField(tText, [/(\d{1,3})\s*(?:år|års|årig)/i]) || 'Ej uppgift';
     let kon = /\bkvinna\b|\bfru\b|\bhustru\b/i.test(full) ? 'Kvinna' : (/\bman\b|\bmake\b|\bherre\b/i.test(full) ? 'Man' : 'Ej uppgift');
 
-    // Hämta journaldelar
     let kontaktorsak = extractJournalSection(jText, 1) || findSentences(tText, ['söker', 'besvär', 'klagar', 'smärta', 'ont']) || 'Ej uppgift';
     let anamnes = extractJournalSection(jText, 3) || findSentences(tText, ['anamnes', 'tobak', 'alkohol', 'träning', 'kost']) || 'Ej uppgift';
     let tidigareSjukdomar = extractJournalSection(jText, 5) || findSentences(tText, ['diabetes', 'astma', 'hypertoni', 'cancer', 'operation', 'sjukdom']) || 'Ej uppgift';
@@ -677,7 +734,6 @@
 'Med vänlig hälsning\n' +
 '[Läkarens namn, befattning, vårdenhet, telefon]\n';
     } else {
-      // Röntgenremiss – fokus på frågeställning och undersökning
       const modalitet = extractField(tText, [/(röntgen|ultraljud|dt|ct|mrt|mr|skiktröntgen|magnetkamera)/i]) || 'Konventionell röntgen (eller enligt frågeställning)';
       const kroppsdel = extractField(tText, [/(bröstkorg|lungor|buk|bäcken|rygg|hals|skalle|extremitet|arm|ben|knä|höft|axel|hand|fot|nacke|hjärta)/i]) || 'Ej uppgift';
       remiss =
@@ -712,7 +768,11 @@
   };
 
   copyReferralBtn.onclick = async () => {
-    try { await navigator.clipboard.writeText(referralEl.textContent); copyReferralBtn.textContent = 'Kopierad!'; setTimeout(() => copyReferralBtn.textContent = 'Kopiera remiss', 1200); } catch (_) {}
+    try {
+      await navigator.clipboard.writeText(referralEl.textContent);
+      copyReferralBtn.textContent = 'Kopierad!';
+      setTimeout(() => copyReferralBtn.textContent = 'Kopiera remiss', 1200);
+    } catch (_) {}
   };
 
   dlReferralBtn.onclick = () => {

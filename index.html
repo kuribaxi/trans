@@ -157,68 +157,92 @@
     startBtn.disabled = true;
   }
 
-  // ---- Fixad inspelningslogik ----
-  let rec = null, finalText = '', isRecording = false;
+  // ---- Fixad inspelningslogik med automatisk omstart ----
+  let rec = null, finalText = '', isRecording = false, restartTimer = null;
 
   function getText() { return finalText + (rec && rec._interim ? rec._interim : ''); }
+
+  function createRecognition() {
+    const r = new SR();
+    r.lang = langSel.value;
+    r.continuous = true;
+    r.interimResults = true;
+    r._interim = '';
+
+    r.onresult = (e) => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) {
+          finalText += t + '\n';
+          output.textContent = getText();
+          copyBtn.disabled = dlBtn.disabled = false;
+        } else {
+          interim += t;
+        }
+      }
+      r._interim = interim;
+      output.textContent = getText();
+    };
+
+    r.onerror = (e) => {
+      if (e.error === 'no-speech' || e.error === 'aborted') {
+        return;
+      }
+      if (e.error === 'not-allowed') {
+        statusEl.textContent = 'Mikrofonåtkomst nekad. Tillåt mikrofon i webbläsaren.';
+        isRecording = false;
+      } else if (e.error === 'network') {
+        statusEl.textContent = 'Nätverksfel: kan inte ansluta till rösttjänsten. Kontrollera nätverk/VPN eller öppna via HTTPS/localhost.';
+        isRecording = false;
+      } else {
+        statusEl.textContent = 'Fel: ' + e.error;
+      }
+      statusEl.classList.remove('rec');
+      if (!isRecording) {
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+      }
+    };
+
+    r.onend = () => {
+      if (!isRecording) {
+        statusEl.classList.remove('rec');
+        statusEl.textContent = 'Stoppad';
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        return;
+      }
+      clearTimeout(restartTimer);
+      restartTimer = setTimeout(() => {
+        if (!isRecording) return;
+        try {
+          rec = createRecognition();
+          rec.start();
+        } catch (err) {
+          statusEl.textContent = 'Kunde inte starta om: ' + err.message;
+          isRecording = false;
+          statusEl.classList.remove('rec');
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+        }
+      }, 250);
+    };
+
+    return r;
+  }
 
   startBtn.onclick = () => {
     if (isRecording) return;
 
-    rec = new SR();
-    rec.lang = langSel.value;
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec._interim = '';
-    rec._shouldRestart = true;
-
-    rec.onresult = (e) => {
-      let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += t + '\n';
-        else interim += t;
-      }
-      rec._interim = interim;
-      output.textContent = getText();
-      copyBtn.disabled = dlBtn.disabled = false;
-    };
-
-    rec.onerror = (e) => {
-      statusEl.classList.remove('rec');
-      if (e.error === 'not-allowed') {
-        statusEl.textContent = 'Mikrofonåtkomst nekad. Tillåt mikrofon i webbläsaren.';
-      } else if (e.error === 'network') {
-        const isSecure = location.protocol === 'https:' || location.hostname === 'localhost';
-        statusEl.textContent = isSecure
-          ? 'Nätverksfel: kan inte ansluta till rösttjänsten. Kontrollera nätverk/VPN eller byt webbläsare.'
-          : 'Öppna sidan via HTTPS eller localhost för att använda röstigenkänning.';
-      } else {
-        statusEl.textContent = 'Fel: ' + e.error;
-      }
-      isRecording = false;
-      startBtn.disabled = false;
-      stopBtn.disabled = true;
-    };
-
-    rec.onend = () => {
-      // Starta bara om igen om vi fortfarande vill spela in
-      if (isRecording && rec && rec._shouldRestart) {
-        try { rec.start(); return; } catch (_) {}
-      }
-      isRecording = false;
-      statusEl.classList.remove('rec');
-      statusEl.textContent = 'Stoppad';
-      startBtn.disabled = false;
-      stopBtn.disabled = true;
-    };
-
     finalText = '';
-    rec._interim = '';
     output.textContent = '';
     isRecording = true;
     startBtn.disabled = true;
     stopBtn.disabled = false;
+    copyBtn.disabled = dlBtn.disabled = true;
+
+    rec = createRecognition();
 
     try {
       rec.start();
@@ -233,9 +257,9 @@
   };
 
   stopBtn.onclick = () => {
-    if (rec && isRecording) {
-      rec._shouldRestart = false;
-      isRecording = false;
+    isRecording = false;
+    clearTimeout(restartTimer);
+    if (rec) {
       try { rec.stop(); } catch (_) {}
       setTimeout(() => { try { rec.abort(); } catch (_) {} }, 300);
     }
@@ -263,9 +287,9 @@
   };
 
   document.getElementById('clear').onclick = () => {
-    if (rec && isRecording) {
-      rec._shouldRestart = false;
-      isRecording = false;
+    isRecording = false;
+    clearTimeout(restartTimer);
+    if (rec) {
       try { rec.stop(); } catch (_) {}
       setTimeout(() => { try { rec.abort(); } catch (_) {} }, 300);
     }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Transkribering</title>
+<title>Transkribering (mikrofon + datorljud)</title>
 <style>
   :root { font-family: Inter, system-ui, sans-serif; color: #111827; background: #f8fafc; }
   body { margin: 0; padding: 24px; max-width: 800px; margin-inline: auto; }
@@ -17,7 +17,7 @@
   #stopSystem { background: #f59e0b; color: #fff; }
   #copy, #download, #clear { background: #e5e7eb; }
   button:disabled { opacity: .5; cursor: not-allowed; }
-  select, input[type="text"], input[type="password"] { padding: 8px; border-radius: 8px; border: 1px solid #d1d5db; font-size: 1rem; }
+  select, input[type="text"] { padding: 8px; border-radius: 8px; border: 1px solid #d1d5db; font-size: 1rem; }
   #status { font-size: .9rem; color: #6b7280; }
   #status.rec { color: #dc2626; font-weight: 600; }
   #output { min-height: 220px; white-space: pre-wrap; line-height: 1.6; font-size: 1rem; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; }
@@ -33,6 +33,7 @@
   #referral { min-height: 200px; white-space: pre-wrap; line-height: 1.6; font-size: .95rem; background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 14px; }
   #genReferral { background: #0891b2; color: #fff; }
   #copyReferral, #dlReferral { background: #e5e7eb; }
+  #sysProgress { font-size: .85rem; color: #0ea5e9; }
 </style>
 </head>
 <body>
@@ -58,9 +59,9 @@
       <option value="ps-AF">پښتو (Pashto)</option>
       <option value="fa-AF">دری (Dari)</option>
     </select>
-    <input id="openaiKey" type="password" placeholder="OpenAI API-nyckel (för datorljud)" style="min-width:240px;" />
     <span id="status">Redo</span>
   </div>
+  <div id="sysProgress"></div>
   <div id="output" contenteditable="false"></div>
   <div class="controls" style="margin-top:16px">
     <button id="copy" disabled>Kopiera</button>
@@ -68,8 +69,8 @@
     <button id="clear">Rensa</button>
   </div>
   <p class="hint">
-    Mikrofon kräver Chrome eller Edge. Tillåt mikrofonen.<br>
-    <strong>Datorljud:</strong> Klicka "Spela in datorljud", välj flik/skärm och kryssa i <em>"Dela ljud"</em>. Ljudet kan vara stängt (mute) – det spelas ändå in. Kräver en OpenAI API-nyckel för Whisper-transkribering.
+    <strong>Mikrofon:</strong> Använder webbläsarens inbyggda röstigenkänning (Chrome/Edge).<br>
+    <strong>Datorljud:</strong> Klicka "Spela in datorljud", välj flik/skärm och kryssa i <em>"Dela ljud"</em>. Ljudet kan vara stängt (mute). Transkriberas lokalt i webbläsaren med Whisper (första gången laddas ~40 MB modell – kräver internet).
   </p>
 </div>
 
@@ -150,6 +151,36 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script type="module">
+  // Importera Transformers.js för lokal Whisper-transkribering i webbläsaren
+  import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+  env.allowLocalModels = false;
+  env.useBrowserCache = true;
+
+  window.__transformersReady = true;
+
+  let transcriber = null;
+
+  async function loadWhisper() {
+    if (transcriber) return transcriber;
+    const sysProgress = document.getElementById('sysProgress');
+    sysProgress.textContent = 'Laddar Whisper-modell (första gången ~40 MB)...';
+    transcriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-small', {
+      quantized: true,
+      progress_callback: (p) => {
+        if (p.status === 'progress' && p.progress) {
+          sysProgress.textContent = `Laddar Whisper: ${Math.round(p.progress)}%`;
+        }
+      }
+    });
+    sysProgress.textContent = 'Whisper-modell laddad.';
+    return transcriber;
+  }
+
+  // Gör funktioner tillgängliga för resten av skriptet
+  window.loadWhisper = loadWhisper;
+</script>
+
 <script>
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const output = document.getElementById('output');
@@ -159,13 +190,14 @@
   const copyBtn = document.getElementById('copy');
   const dlBtn = document.getElementById('download');
   const langSel = document.getElementById('lang');
+  const sysProgress = document.getElementById('sysProgress');
 
   if (!SR) {
     statusEl.textContent = 'Webbläsaren stöder inte Web Speech API. Använd Chrome eller Edge.';
     startBtn.disabled = true;
   }
 
-  // ---- Inspelning med automatisk omstart + korrekt interim-visning ----
+  // ---- Mikrofoninspelning (Web Speech API) ----
   let rec = null;
   let finalText = '';
   let interimText = '';
@@ -202,15 +234,14 @@
 
     r.onerror = (e) => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
-
       if (e.error === 'not-allowed') {
         statusEl.textContent = 'Mikrofonåtkomst nekad. Tillåt mikrofon i webbläsaren.';
         isRecording = false;
       } else if (e.error === 'network') {
         const isSecure = location.protocol === 'https:' || location.hostname === 'localhost';
         statusEl.textContent = isSecure
-          ? 'Nätverksfel: kan inte ansluta till rösttjänsten. Kontrollera nätverk/VPN eller byt webbläsare.'
-          : 'Öppna sidan via HTTPS eller localhost för att använda röstigenkänning.';
+          ? 'Nätverksfel: kan inte ansluta till rösttjänsten.'
+          : 'Öppna sidan via HTTPS eller localhost.';
         isRecording = false;
       } else {
         statusEl.textContent = 'Fel: ' + e.error;
@@ -230,7 +261,6 @@
         stopBtn.disabled = true;
         return;
       }
-
       clearTimeout(restartTimer);
       restartTimer = setTimeout(() => {
         if (!isRecording) return;
@@ -252,19 +282,15 @@
 
   startBtn.onclick = () => {
     if (isRecording) return;
-
     finalText = '';
     interimText = '';
     output.textContent = '';
     copyBtn.disabled = true;
     dlBtn.disabled = true;
-
     isRecording = true;
     startBtn.disabled = true;
     stopBtn.disabled = false;
-
     rec = createRecognition();
-
     try {
       rec.start();
       statusEl.classList.add('rec');
@@ -280,15 +306,12 @@
   stopBtn.onclick = () => {
     isRecording = false;
     clearTimeout(restartTimer);
-
     if (rec) {
       try { rec.stop(); } catch (_) {}
       setTimeout(() => { try { rec.abort(); } catch (_) {} }, 300);
     }
-
     interimText = '';
     renderOutput();
-
     statusEl.classList.remove('rec');
     statusEl.textContent = 'Stoppad';
     startBtn.disabled = false;
@@ -315,12 +338,10 @@
   document.getElementById('clear').onclick = () => {
     isRecording = false;
     clearTimeout(restartTimer);
-
     if (rec) {
       try { rec.stop(); } catch (_) {}
       setTimeout(() => { try { rec.abort(); } catch (_) {} }, 300);
     }
-
     finalText = '';
     interimText = '';
     output.textContent = '';
@@ -331,46 +352,51 @@
     copyBtn.disabled = dlBtn.disabled = true;
   };
 
-  // ---- Inspelning av datorljud (högtalare) via getDisplayMedia + Whisper ----
+  // ---- Datorljud via getDisplayMedia + lokal Whisper (Transformers.js) ----
   const startSystemBtn = document.getElementById('startSystem');
   const stopSystemBtn = document.getElementById('stopSystem');
-  const openaiKeyInput = document.getElementById('openaiKey');
 
   let systemRecorder = null;
   let systemStream = null;
   let systemChunks = [];
   let systemRecording = false;
+  let systemRecordingStart = 0;
 
-  async function transcribeWithWhisper(blob, apiKey) {
-    const form = new FormData();
-    form.append('file', blob, 'system-audio.webm');
-    form.append('model', 'whisper-1');
-    form.append('language', langSel.value.split('-')[0]);
-    form.append('response_format', 'text');
+  function mapLangToWhisper(lang) {
+    const base = lang.split('-')[0];
+    const map = {
+      sv: 'swedish', en: 'english', nb: 'norwegian', da: 'danish', de: 'german',
+      fa: 'persian', ckb: 'kurdish', kmr: 'kurdish', ar: 'arabic', tr: 'turkish',
+      ps: 'pashto'
+    };
+    return map[base] || 'swedish';
+  }
 
-    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + apiKey },
-      body: form
+  async function transcribeSystemAudio(blob) {
+    sysProgress.textContent = 'Transkriberar datorljud lokalt...';
+    const transcriber = await window.loadWhisper();
+    const arrayBuffer = await blob.arrayBuffer();
+
+    // Avkoda ljud till Float32Array via AudioContext
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+    const channelData = audioBuffer.getChannelData(0);
+
+    const language = mapLangToWhisper(langSel.value);
+    const result = await transcriber(channelData, {
+      language: language,
+      task: 'transcribe',
+      chunk_length_s: 30,
+      stride_length_s: 5,
+      return_timestamps: false
     });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error('Whisper-fel: ' + res.status + ' ' + errText);
-    }
-    return await res.text();
+    await audioCtx.close();
+    return result.text || '';
   }
 
   startSystemBtn.onclick = async () => {
     if (systemRecording) return;
-    const apiKey = openaiKeyInput.value.trim();
-    if (!apiKey) {
-      alert('Ange en OpenAI API-nyckel för att transkribera datorljud (Whisper).');
-      return;
-    }
-
     try {
-      // Begär skärmdelning MED ljud. Användaren måste välja "Dela flik/skärm" och kryssa i "Dela ljud".
       systemStream = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: {
@@ -388,9 +414,7 @@
         return;
       }
 
-      // Vi behöver inte videon – stoppa den för att spara resurser
       systemStream.getVideoTracks().forEach(t => t.stop());
-
       const audioStream = new MediaStream(audioTracks);
       systemChunks = [];
       systemRecorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm' });
@@ -410,7 +434,7 @@
         systemChunks = [];
 
         try {
-          const text = await transcribeWithWhisper(blob, apiKey);
+          const text = await transcribeSystemAudio(blob);
           if (text && text.trim()) {
             finalText += text.trim() + '\n';
             renderOutput();
@@ -419,8 +443,9 @@
             statusEl.textContent = 'Ingen text erhölls från datorljudet';
           }
         } catch (err) {
-          statusEl.textContent = err.message;
-          alert(err.message);
+          console.error(err);
+          statusEl.textContent = 'Fel vid transkribering: ' + err.message;
+          alert('Fel vid transkribering: ' + err.message);
         }
 
         if (systemStream) {
@@ -431,12 +456,12 @@
 
       systemRecorder.start();
       systemRecording = true;
+      systemRecordingStart = Date.now();
       startSystemBtn.disabled = true;
       stopSystemBtn.disabled = false;
       statusEl.classList.add('rec');
       statusEl.textContent = 'Spelar in datorljud... (ljudet kan vara stängt)';
 
-      // Om användaren stoppar delningen via webbläsarens UI
       audioTracks[0].onended = () => {
         if (systemRecording) stopSystemBtn.click();
       };
@@ -444,8 +469,7 @@
     } catch (err) {
       statusEl.textContent = 'Kunde inte starta datorljud: ' + err.message;
       alert('Kunde inte starta datorljud: ' + err.message +
-        '\n\nTips: I Chrome/Edge måste du välja en flik eller skärm och kryssa i "Dela ljud". ' +
-        'Vissa system tillåter inte systemljud – då kan du behöva använda en virtuell ljudkabel (t.ex. VB-Cable).');
+        '\n\nTips: Välj en flik/skärm och kryssa i "Dela ljud".');
     }
   };
 

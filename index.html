@@ -42,7 +42,7 @@
   <div class="controls">
     <button id="start">Starta mikrofon</button>
     <button id="stop" disabled>Stoppa mikrofon</button>
-    <button id="startSystem">Spela in datorljud</button>
+    <button id="startSystem">Livetranskribera datorljud</button>
     <button id="stopSystem" disabled>Stoppa datorljud</button>
     <select id="lang">
       <option value="sv-SE">Svenska</option>
@@ -69,8 +69,9 @@
     <button id="clear">Rensa</button>
   </div>
   <p class="hint">
-    <strong>Mikrofon:</strong> Använder webbläsarens inbyggda röstigenkänning (Chrome/Edge).<br>
-    <strong>Datorljud:</strong> Klicka "Spela in datorljud", välj flik/skärm och kryssa i <em>"Dela ljud"</em>. Ljudet kan vara stängt (mute). Transkriberas lokalt i webbläsaren med Whisper (första gången laddas ~40 MB modell – kräver internet).
+    <strong>Mikrofon:</strong> Använder webbläsarens inbyggda röstigenkänning (Chrome/Edge). Texten visas direkt (livetext).<br>
+    <strong>Datorljud (livetext):</strong> Klicka "Livetranskribera datorljud", välj flik/skärm och kryssa i <em>"Dela ljud"</em>. Texten visas löpande, ~5 sekunder efter det att den talats. Skriptet måste först ladda Whisper-modellen (~40 MB, kräver internet första gången).<br>
+    <strong>Obs:</strong> Whisper stöder inte kurdiska (sorani/kurmancî) eller pashto – för de språken blir mikrofonläget (Web Speech) det enda som fungerar tillfredsställande.
   </p>
 </div>
 
@@ -152,12 +153,10 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script type="module">
-  // Importera Transformers.js för lokal Whisper-transkribering i webbläsaren
+  // Importera Transformers.js för lokal Whisper-livetext i webbläsaren
   import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
   env.allowLocalModels = false;
   env.useBrowserCache = true;
-
-  window.__transformersReady = true;
 
   let transcriber = null;
 
@@ -173,11 +172,10 @@
         }
       }
     });
-    sysProgress.textContent = 'Whisper-modell laddad.';
+    sysProgress.textContent = 'Whisper-modell laddad. Livetexten börjar snart visas.';
     return transcriber;
   }
 
-  // Gör funktioner tillgängliga för resten av skriptet
   window.loadWhisper = loadWhisper;
 </script>
 
@@ -197,7 +195,7 @@
     startBtn.disabled = true;
   }
 
-  // ---- Mikrofoninspelning (Web Speech API) ----
+  // ---- Mikrofoninspelning (Web Speech API) – redan livetext ----
   let rec = null;
   let finalText = '';
   let interimText = '';
@@ -352,46 +350,94 @@
     copyBtn.disabled = dlBtn.disabled = true;
   };
 
-  // ---- Datorljud via getDisplayMedia + lokal Whisper (Transformers.js) ----
+  // ============================================================
+  // Datorljud – LIVETEXT via PCM-buffert + Whisper i löpande bitar
+  // (ersätter gamla "spela in hela -> transkribera vid stopp")
+  // ============================================================
   const startSystemBtn = document.getElementById('startSystem');
   const stopSystemBtn = document.getElementById('stopSystem');
 
-  let systemRecorder = null;
-  let systemStream = null;
-  let systemChunks = [];
+  const TARGET_SR = 16000;   // Whisper vill ha 16 kHz
+  const CHUNK_SEC = 5;       // transkribera var 5:e sekund
+  const MIN_SEC   = 2;       // men aldrig kortare bitar än 2 s (förhindrar hallucinationer)
+
+  let systemCtx = null, systemSource = null, systemProcessor = null, systemGain = null, systemStream = null;
   let systemRecording = false;
-  let systemRecordingStart = 0;
+  let pendingChunks = [];      // Float32Array-bitar som ännu inte transkriberats
+  let systemLoopRunning = false;
 
   function mapLangToWhisper(lang) {
-    const base = lang.split('-')[0];
+    const base = lang.split('-')[0].toLowerCase();
     const map = {
       sv: 'swedish', en: 'english', nb: 'norwegian', da: 'danish', de: 'german',
-      fa: 'persian', ckb: 'kurdish', kmr: 'kurdish', ar: 'arabic', tr: 'turkish',
-      ps: 'pashto'
+      fa: 'persian', ar: 'arabic', tr: 'turkish'
+      // OBS: ckb, kmr och ps stöds inte av Whisper – ingen mappning
     };
-    return map[base] || 'swedish';
+    return map[base] || null; // null => Whisper auto-detekterar
   }
 
-  async function transcribeSystemAudio(blob) {
-    sysProgress.textContent = 'Transkriberar datorljud lokalt...';
+  function pendingSamples() {
+    let n = 0;
+    for (const c of pendingChunks) n += c.length;
+    return n;
+  }
+
+  function takePending() {
+    const n = pendingSamples();
+    const audio = new Float32Array(n);
+    let off = 0;
+    for (const c of pendingChunks) { audio.set(c, off); off += c.length; }
+    pendingChunks = [];
+    return audio;
+  }
+
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  async function transcribeChunk(audio) {
     const transcriber = await window.loadWhisper();
-    const arrayBuffer = await blob.arrayBuffer();
-
-    // Avkoda ljud till Float32Array via AudioContext
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
-    const channelData = audioBuffer.getChannelData(0);
-
     const language = mapLangToWhisper(langSel.value);
-    const result = await transcriber(channelData, {
-      language: language,
+    const result = await transcriber(audio, {
+      ...(language ? { language } : {}),
       task: 'transcribe',
       chunk_length_s: 30,
       stride_length_s: 5,
       return_timestamps: false
     });
-    await audioCtx.close();
-    return result.text || '';
+    return (result.text || '').trim();
+  }
+
+  // Huvudloop: så länge det finns ~5 s nytt ljud, transkribera och skriv ut direkt
+  async function systemLoop() {
+    if (systemLoopRunning) return;
+    systemLoopRunning = true;
+    try {
+      while (systemRecording || pendingChunks.length > 0) {
+        if (pendingSamples() < TARGET_SR * CHUNK_SEC) {
+          if (!systemRecording && pendingSamples() < TARGET_SR * MIN_SEC) {
+            pendingChunks = []; // kasta bort sista lilla resten vid stopp
+            break;
+          }
+          await sleep(250);
+          continue;
+        }
+        const audio = takePending();
+        try {
+          const text = await transcribeChunk(audio);
+          if (text) {
+            finalText += text + '\n';
+            renderOutput();
+          }
+          if (systemRecording) sysProgress.textContent = 'Livetext pågår... (' + pendingSamples() / TARGET_SR + ' s buffrat)';
+        } catch (err) {
+          console.error(err);
+          sysProgress.textContent = 'Fel vid transkribering: ' + err.message;
+          pendingChunks.unshift(audio); // försök igen med samma ljud
+          await sleep(1000);
+        }
+      }
+    } finally {
+      systemLoopRunning = false;
+    }
   }
 
   startSystemBtn.onclick = async () => {
@@ -414,57 +460,40 @@
         return;
       }
 
+      // Vi behöver bara ljudspåret
       systemStream.getVideoTracks().forEach(t => t.stop());
       const audioStream = new MediaStream(audioTracks);
-      systemChunks = [];
-      systemRecorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm' });
 
-      systemRecorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) systemChunks.push(e.data);
+      // 16 kHz AudioContext => proverna går direkt in i Whisper utan omkodning
+      systemCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: TARGET_SR });
+      systemSource = systemCtx.createMediaStreamSource(audioStream);
+
+      pendingChunks = [];
+      systemProcessor = systemCtx.createScriptProcessor(4096, 1, 1);
+      systemProcessor.onaudioprocess = (e) => {
+        if (!systemRecording) return;
+        pendingChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
       };
 
-      systemRecorder.onstop = async () => {
-        systemRecording = false;
-        startSystemBtn.disabled = false;
-        stopSystemBtn.disabled = true;
-        statusEl.classList.remove('rec');
-        statusEl.textContent = 'Transkriberar datorljud...';
+      // Gain 0: inget dubbelt ljud i högtalarna, men processorn drivs ändå
+      systemGain = systemCtx.createGain();
+      systemGain.gain.value = 0;
+      systemSource.connect(systemProcessor);
+      systemProcessor.connect(systemGain);
+      systemGain.connect(systemCtx.destination);
 
-        const blob = new Blob(systemChunks, { type: 'audio/webm' });
-        systemChunks = [];
-
-        try {
-          const text = await transcribeSystemAudio(blob);
-          if (text && text.trim()) {
-            finalText += text.trim() + '\n';
-            renderOutput();
-            statusEl.textContent = 'Datorljud transkriberat';
-          } else {
-            statusEl.textContent = 'Ingen text erhölls från datorljudet';
-          }
-        } catch (err) {
-          console.error(err);
-          statusEl.textContent = 'Fel vid transkribering: ' + err.message;
-          alert('Fel vid transkribering: ' + err.message);
-        }
-
-        if (systemStream) {
-          systemStream.getTracks().forEach(t => t.stop());
-          systemStream = null;
-        }
-      };
-
-      systemRecorder.start();
       systemRecording = true;
-      systemRecordingStart = Date.now();
       startSystemBtn.disabled = true;
       stopSystemBtn.disabled = false;
       statusEl.classList.add('rec');
-      statusEl.textContent = 'Spelar in datorljud... (ljudet kan vara stängt)';
+      statusEl.textContent = 'Livetext från datorljud pågår...';
+      sysProgress.textContent = 'Förbereder livetext (laddar Whisper vid behov)...';
 
       audioTracks[0].onended = () => {
         if (systemRecording) stopSystemBtn.click();
       };
+
+      systemLoop(); // starta transkriberingsloopen
 
     } catch (err) {
       statusEl.textContent = 'Kunde inte starta datorljud: ' + err.message;
@@ -473,11 +502,31 @@
     }
   };
 
-  stopSystemBtn.onclick = () => {
-    if (systemRecorder && systemRecorder.state !== 'inactive') {
-      systemRecorder.stop();
+  async function stopSystemLive() {
+    if (!systemRecording) return;
+    systemRecording = false;
+    startSystemBtn.disabled = false;
+    stopSystemBtn.disabled = true;
+    statusEl.classList.remove('rec');
+    statusEl.textContent = 'Avslutar livetext...';
+
+    try { systemProcessor.disconnect(); } catch (_) {}
+    try { systemSource.disconnect(); } catch (_) {}
+    try { systemGain.disconnect(); } catch (_) {}
+    if (systemCtx) { try { await systemCtx.close(); } catch (_) {} systemCtx = null; }
+    if (systemStream) { systemStream.getTracks().forEach(t => t.stop()); systemStream = null; }
+
+    // Vänta in att loopen hinner transkribera sista biten
+    const waitStart = Date.now();
+    while (systemLoopRunning && Date.now() - waitStart < 15000) {
+      await sleep(200);
     }
-  };
+
+    sysProgress.textContent = '';
+    statusEl.textContent = 'Stoppad';
+  }
+
+  stopSystemBtn.onclick = stopSystemLive;
 
   // ---- Översättning (lexikonbaserad, svenska som bas) ----
   const LEX = {
@@ -509,7 +558,7 @@
     'ultraljud': { en: 'ultrasound', nb: 'ultralyd', da: 'ultralyd', de: 'Ultraschall', fa: 'سونوگرافی', ckb: 'سۆنۆگراف', kmr: 'ultrasound', ar: 'موجات فوق صوتية', tr: 'ultrason', ps: 'الټراساؤنډ', 'fa-AF': 'سونوگرافی' },
     'operation': { en: 'operation', nb: 'operasjon', da: 'operation', de: 'Operation', fa: 'عمل جراحی', ckb: 'نەشتەرگەری', kmr: 'emeliyat', ar: 'عملية جراحية', tr: 'ameliyat', ps: 'عملیات', 'fa-AF': 'عمل جراحی' },
     'remiss': { en: 'referral', nb: 'henvisning', da: 'henvisning', de: 'Überweisung', fa: 'ارجاع', ckb: 'ڕەوانەکردن', kmr: 'şandin', ar: 'إحالة', tr: 'sevk', ps: 'لیږد', 'fa-AF': 'ارجاع' },
-    'återbesök': { en: 'follow-up', nb: 'gjenbesøk', da: 'genbesøg', de: 'Nachkontrolle', fa: 'ویزیت مجدد', ckb: 'سەردانەوە', kmr: 'dîsa hatina', ar: 'زيارة متابعة', tr: 'kontrol', ps: 'بیا کتنه', 'fa-AF': 'ویزیت مجدد' },
+    'återbesök': { en: 'follow-up', nb: 'gjenbesøk', da: 'genbesøk', de: 'Nachkontrolle', fa: 'ویزیت مجدد', ckb: 'سەردانەوە', kmr: 'dîsa hatina', ar: 'زيارة متابعة', tr: 'kontrol', ps: 'بیا کتنه', 'fa-AF': 'ویزیت مجدد' },
     'akut': { en: 'acute', nb: 'akutt', da: 'akut', de: 'akut', fa: 'حاد', ckb: 'خێرا', kmr: 'lezgîn', ar: 'حادة', tr: 'akut', ps: 'بیړنی', 'fa-AF': 'عاجل' },
     'kronisk': { en: 'chronic', nb: 'kronisk', da: 'kronisk', de: 'chronisch', fa: 'مزمن', ckb: 'کۆن', kmr: 'kronîk', ar: 'مزمن', tr: 'kronik', ps: 'مزمن', 'fa-AF': 'مزمن' },
     'allergi': { en: 'allergy', nb: 'allergi', da: 'allergi', de: 'Allergie', fa: 'حساسیت', ckb: 'هەستیاری', kmr: 'hesasiyet', ar: 'حساسية', tr: 'alerji', ps: 'الرژي', 'fa-AF': 'حساسیت' },

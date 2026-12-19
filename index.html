@@ -13,9 +13,11 @@
   button { padding: 10px 18px; border: none; border-radius: 8px; font-size: 1rem; cursor: pointer; }
   #start { background: #2563eb; color: #fff; }
   #stop { background: #ef4444; color: #fff; }
+  #startSystem { background: #0ea5e9; color: #fff; }
+  #stopSystem { background: #f59e0b; color: #fff; }
   #copy, #download, #clear { background: #e5e7eb; }
   button:disabled { opacity: .5; cursor: not-allowed; }
-  select, input[type="text"] { padding: 8px; border-radius: 8px; border: 1px solid #d1d5db; font-size: 1rem; }
+  select, input[type="text"], input[type="password"] { padding: 8px; border-radius: 8px; border: 1px solid #d1d5db; font-size: 1rem; }
   #status { font-size: .9rem; color: #6b7280; }
   #status.rec { color: #dc2626; font-weight: 600; }
   #output { min-height: 220px; white-space: pre-wrap; line-height: 1.6; font-size: 1rem; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; }
@@ -37,8 +39,10 @@
 <h1>🎙️ Transkribering</h1>
 <div class="card">
   <div class="controls">
-    <button id="start">Starta</button>
-    <button id="stop" disabled>Stoppa</button>
+    <button id="start">Starta mikrofon</button>
+    <button id="stop" disabled>Stoppa mikrofon</button>
+    <button id="startSystem">Spela in datorljud</button>
+    <button id="stopSystem" disabled>Stoppa datorljud</button>
     <select id="lang">
       <option value="sv-SE">Svenska</option>
       <option value="en-US">English (US)</option>
@@ -54,6 +58,7 @@
       <option value="ps-AF">پښتو (Pashto)</option>
       <option value="fa-AF">دری (Dari)</option>
     </select>
+    <input id="openaiKey" type="password" placeholder="OpenAI API-nyckel (för datorljud)" style="min-width:240px;" />
     <span id="status">Redo</span>
   </div>
   <div id="output" contenteditable="false"></div>
@@ -62,7 +67,10 @@
     <button id="download" disabled>Ladda ner (.txt)</button>
     <button id="clear">Rensa</button>
   </div>
-  <p class="hint">Kräver Chrome eller Edge. Tillåt mikrofonen. Om fel "network" visas: kontrollera internet/VPN eller öppna via HTTPS/localhost.</p>
+  <p class="hint">
+    Mikrofon kräver Chrome eller Edge. Tillåt mikrofonen.<br>
+    <strong>Datorljud:</strong> Klicka "Spela in datorljud", välj flik/skärm och kryssa i <em>"Dela ljud"</em>. Ljudet kan vara stängt (mute) – det spelas ändå in. Kräver en OpenAI API-nyckel för Whisper-transkribering.
+  </p>
 </div>
 
 <h2>🌐 Översättning (bas: svenska)</h2>
@@ -321,6 +329,130 @@
     startBtn.disabled = false;
     stopBtn.disabled = true;
     copyBtn.disabled = dlBtn.disabled = true;
+  };
+
+  // ---- Inspelning av datorljud (högtalare) via getDisplayMedia + Whisper ----
+  const startSystemBtn = document.getElementById('startSystem');
+  const stopSystemBtn = document.getElementById('stopSystem');
+  const openaiKeyInput = document.getElementById('openaiKey');
+
+  let systemRecorder = null;
+  let systemStream = null;
+  let systemChunks = [];
+  let systemRecording = false;
+
+  async function transcribeWithWhisper(blob, apiKey) {
+    const form = new FormData();
+    form.append('file', blob, 'system-audio.webm');
+    form.append('model', 'whisper-1');
+    form.append('language', langSel.value.split('-')[0]);
+    form.append('response_format', 'text');
+
+    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + apiKey },
+      body: form
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error('Whisper-fel: ' + res.status + ' ' + errText);
+    }
+    return await res.text();
+  }
+
+  startSystemBtn.onclick = async () => {
+    if (systemRecording) return;
+    const apiKey = openaiKeyInput.value.trim();
+    if (!apiKey) {
+      alert('Ange en OpenAI API-nyckel för att transkribera datorljud (Whisper).');
+      return;
+    }
+
+    try {
+      // Begär skärmdelning MED ljud. Användaren måste välja "Dela flik/skärm" och kryssa i "Dela ljud".
+      systemStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
+
+      const audioTracks = systemStream.getAudioTracks();
+      if (!audioTracks.length) {
+        alert('Inget ljud delades. Kryssa i "Dela ljud" när du väljer flik/skärm.');
+        systemStream.getTracks().forEach(t => t.stop());
+        systemStream = null;
+        return;
+      }
+
+      // Vi behöver inte videon – stoppa den för att spara resurser
+      systemStream.getVideoTracks().forEach(t => t.stop());
+
+      const audioStream = new MediaStream(audioTracks);
+      systemChunks = [];
+      systemRecorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm' });
+
+      systemRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) systemChunks.push(e.data);
+      };
+
+      systemRecorder.onstop = async () => {
+        systemRecording = false;
+        startSystemBtn.disabled = false;
+        stopSystemBtn.disabled = true;
+        statusEl.classList.remove('rec');
+        statusEl.textContent = 'Transkriberar datorljud...';
+
+        const blob = new Blob(systemChunks, { type: 'audio/webm' });
+        systemChunks = [];
+
+        try {
+          const text = await transcribeWithWhisper(blob, apiKey);
+          if (text && text.trim()) {
+            finalText += text.trim() + '\n';
+            renderOutput();
+            statusEl.textContent = 'Datorljud transkriberat';
+          } else {
+            statusEl.textContent = 'Ingen text erhölls från datorljudet';
+          }
+        } catch (err) {
+          statusEl.textContent = err.message;
+          alert(err.message);
+        }
+
+        if (systemStream) {
+          systemStream.getTracks().forEach(t => t.stop());
+          systemStream = null;
+        }
+      };
+
+      systemRecorder.start();
+      systemRecording = true;
+      startSystemBtn.disabled = true;
+      stopSystemBtn.disabled = false;
+      statusEl.classList.add('rec');
+      statusEl.textContent = 'Spelar in datorljud... (ljudet kan vara stängt)';
+
+      // Om användaren stoppar delningen via webbläsarens UI
+      audioTracks[0].onended = () => {
+        if (systemRecording) stopSystemBtn.click();
+      };
+
+    } catch (err) {
+      statusEl.textContent = 'Kunde inte starta datorljud: ' + err.message;
+      alert('Kunde inte starta datorljud: ' + err.message +
+        '\n\nTips: I Chrome/Edge måste du välja en flik eller skärm och kryssa i "Dela ljud". ' +
+        'Vissa system tillåter inte systemljud – då kan du behöva använda en virtuell ljudkabel (t.ex. VB-Cable).');
+    }
+  };
+
+  stopSystemBtn.onclick = () => {
+    if (systemRecorder && systemRecorder.state !== 'inactive') {
+      systemRecorder.stop();
+    }
   };
 
   // ---- Översättning (lexikonbaserad, svenska som bas) ----

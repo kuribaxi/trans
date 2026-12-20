@@ -44,6 +44,11 @@
     <button id="stop" disabled>Stoppa mikrofon</button>
     <button id="startSystem">Livetranskribera datorljud</button>
     <button id="stopSystem" disabled>Stoppa datorljud</button>
+    <select id="whisperModel" title="Whisper-modell">
+      <option value="whisper-tiny">Whisper tiny (snabbast)</option>
+      <option value="whisper-base" selected>Whisper base (rekommenderad)</option>
+      <option value="whisper-small">Whisper small (bäst, långsammast)</option>
+    </select>
     <select id="lang">
       <option value="sv-SE">Svenska</option>
       <option value="en-US">English (US)</option>
@@ -163,8 +168,9 @@
   async function loadWhisper() {
     if (transcriber) return transcriber;
     const sysProgress = document.getElementById('sysProgress');
-    sysProgress.textContent = 'Laddar Whisper-modell (första gången ~40 MB)...';
-    transcriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-small', {
+    const model = (document.getElementById('whisperModel') || {}).value || 'whisper-base';
+    sysProgress.textContent = 'Laddar Whisper-modell (' + model + ', första gången krävs internet)...';
+    transcriber = await pipeline('automatic-speech-recognition', 'Xenova/' + model, {
       quantized: true,
       progress_callback: (p) => {
         if (p.status === 'progress' && p.progress) {
@@ -352,28 +358,35 @@
 
   // ============================================================
   // Datorljud – LIVETEXT via PCM-buffert + Whisper i löpande bitar
-  // (ersätter gamla "spela in hela -> transkribera vid stopp")
+  // - PCM samlas in i webbläsarens NATIVA samplingsfrekvens
+  //   (AudioContext med tvingad 16 kHz är opålitlig i Chrome och kan
+  //   ge tyst ljud) och nedsamplas manuellt till 16 kHz.
+  // - Eftersläpningen begränsas: blir Whisper långsammare än talet
+  //   kastas äldst ljud, så texten alltid följer "nu" och stopp alltid
+  //   fungerar direkt.
   // ============================================================
   const startSystemBtn = document.getElementById('startSystem');
   const stopSystemBtn = document.getElementById('stopSystem');
 
   const TARGET_SR = 16000;   // Whisper vill ha 16 kHz
   const CHUNK_SEC = 5;       // transkribera var 5:e sekund
-  const MIN_SEC   = 2;       // men aldrig kortare bitar än 2 s (förhindrar hallucinationer)
+  const MIN_SEC   = 2;       // aldrig kortare bitar än 2 s
+  const MAX_BACKLOG_SEC = 15; // kasta äldst ljud bortom detta (håller livetexten levande)
 
   let systemCtx = null, systemSource = null, systemProcessor = null, systemGain = null, systemStream = null;
   let systemRecording = false;
-  let pendingChunks = [];      // Float32Array-bitar som ännu inte transkriberats
-  let systemLoopRunning = false;
+  let pendingChunks = [];     // Float32Array i källsamplingsfrekvensen
+  let srcSampleRate = 48000;
+  let session = 0;            // ökas vid stopp => pågående transkribering förkastas
 
   function mapLangToWhisper(lang) {
     const base = lang.split('-')[0].toLowerCase();
     const map = {
       sv: 'swedish', en: 'english', nb: 'norwegian', da: 'danish', de: 'german',
       fa: 'persian', ar: 'arabic', tr: 'turkish'
-      // OBS: ckb, kmr och ps stöds inte av Whisper – ingen mappning
+      // OBS: ckb, kmr och ps stöds inte av Whisper – ingen mappning (auto-detektering)
     };
-    return map[base] || null; // null => Whisper auto-detekterar
+    return map[base] || null;
   }
 
   function pendingSamples() {
@@ -391,12 +404,50 @@
     return audio;
   }
 
+  // Kasta äldsta ljudet så att eftersläpningen hålls under MAX_BACKLOG_SEC
+  function trimBacklog() {
+    const maxSamples = MAX_BACKLOG_SEC * srcSampleRate;
+    const total = pendingSamples();
+    if (total <= maxSamples) return 0;
+    const drop = total - maxSamples;
+    const kept = [];
+    let remaining = drop;
+    for (const c of pendingChunks) {
+      if (remaining >= c.length) {
+        remaining -= c.length;
+      } else if (remaining > 0) {
+        kept.push(c.slice(remaining));
+        remaining = 0;
+      } else {
+        kept.push(c);
+      }
+    }
+    pendingChunks = kept;
+    return (drop - Math.max(remaining, 0)) / srcSampleRate;
+  }
+
+  // Enkel linjär nedsampling till 16 kHz
+  function resampleTo16k(input, fromRate) {
+    if (fromRate === TARGET_SR) return input;
+    const ratio = fromRate / TARGET_SR;
+    const outLen = Math.floor(input.length / ratio);
+    const out = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const pos = i * ratio;
+      const i0 = Math.floor(pos);
+      const i1 = Math.min(i0 + 1, input.length - 1);
+      const frac = pos - i0;
+      out[i] = input[i0] * (1 - frac) + input[i1] * frac;
+    }
+    return out;
+  }
+
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-  async function transcribeChunk(audio) {
+  async function transcribeChunk(audio16k) {
     const transcriber = await window.loadWhisper();
     const language = mapLangToWhisper(langSel.value);
-    const result = await transcriber(audio, {
+    const result = await transcriber(audio16k, {
       ...(language ? { language } : {}),
       task: 'transcribe',
       chunk_length_s: 30,
@@ -406,37 +457,35 @@
     return (result.text || '').trim();
   }
 
-  // Huvudloop: så länge det finns ~5 s nytt ljud, transkribera och skriv ut direkt
+  // Transkriberingsloop: körs så länge sessionen är densamma
   async function systemLoop() {
-    if (systemLoopRunning) return;
-    systemLoopRunning = true;
-    try {
-      while (systemRecording || pendingChunks.length > 0) {
-        if (pendingSamples() < TARGET_SR * CHUNK_SEC) {
-          if (!systemRecording && pendingSamples() < TARGET_SR * MIN_SEC) {
-            pendingChunks = []; // kasta bort sista lilla resten vid stopp
-            break;
-          }
-          await sleep(250);
-          continue;
-        }
-        const audio = takePending();
-        try {
-          const text = await transcribeChunk(audio);
-          if (text) {
-            finalText += text + '\n';
-            renderOutput();
-          }
-          if (systemRecording) sysProgress.textContent = 'Livetext pågår... (' + pendingSamples() / TARGET_SR + ' s buffrat)';
-        } catch (err) {
-          console.error(err);
-          sysProgress.textContent = 'Fel vid transkribering: ' + err.message;
-          pendingChunks.unshift(audio); // försök igen med samma ljud
-          await sleep(1000);
-        }
+    const mySession = session;
+    while (mySession === session && (systemRecording || pendingChunks.length > 0)) {
+      if (pendingSamples() < srcSampleRate * CHUNK_SEC) {
+        if (!systemRecording) break; // stoppad och inget fullständigt ljud kvar
+        await sleep(250);
+        continue;
       }
-    } finally {
-      systemLoopRunning = false;
+      const droppedSec = trimBacklog();
+      if (droppedSec > 0) {
+        sysProgress.textContent = 'Hoppade över ' + droppedSec.toFixed(1) + ' s (transkriberingen hann inte ikapp – byt till en snabbare modell).';
+      }
+      const audio = takePending();
+      let text = '';
+      try {
+        text = await transcribeChunk(resampleTo16k(audio, srcSampleRate));
+      } catch (err) {
+        console.error(err);
+        sysProgress.textContent = 'Fel vid transkribering: ' + err.message;
+      }
+      if (mySession !== session) break; // stoppad medan Whisper jobbade – förkasta resultatet
+      if (text) {
+        finalText += text + '\n';
+        renderOutput();
+      }
+      if (systemRecording && droppedSec === 0) {
+        sysProgress.textContent = 'Livetext pågår... (' + (pendingSamples() / srcSampleRate).toFixed(0) + ' s buffrat)';
+      }
     }
   }
 
@@ -464,11 +513,12 @@
       systemStream.getVideoTracks().forEach(t => t.stop());
       const audioStream = new MediaStream(audioTracks);
 
-      // 16 kHz AudioContext => proverna går direkt in i Whisper utan omkodning
-      systemCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: TARGET_SR });
-      systemSource = systemCtx.createMediaStreamSource(audioStream);
+      // NATIV samplingsfrekvens (pålitligast för MediaStreamSource i Chrome)
+      systemCtx = new (window.AudioContext || window.webkitAudioContext)();
+      srcSampleRate = systemCtx.sampleRate;
 
       pendingChunks = [];
+      session++; // ogiltigförklara eventuellt gammal loop
       systemProcessor = systemCtx.createScriptProcessor(4096, 1, 1);
       systemProcessor.onaudioprocess = (e) => {
         if (!systemRecording) return;
@@ -478,9 +528,15 @@
       // Gain 0: inget dubbelt ljud i högtalarna, men processorn drivs ändå
       systemGain = systemCtx.createGain();
       systemGain.gain.value = 0;
+      systemSource = systemCtx.createMediaStreamSource(audioStream);
       systemSource.connect(systemProcessor);
       systemProcessor.connect(systemGain);
       systemGain.connect(systemCtx.destination);
+
+      // Se till att kontexten verkligen kör (krav för onaudioprocess)
+      if (systemCtx.state === 'suspended') {
+        try { await systemCtx.resume(); } catch (_) {}
+      }
 
       systemRecording = true;
       startSystemBtn.disabled = true;
@@ -502,31 +558,30 @@
     }
   };
 
-  async function stopSystemLive() {
-    if (!systemRecording) return;
+  // STOPP: sker omedelbart, oavsett om Whisper jobbar just nu.
+  // session++ gör att loopen och pågående transkribering avbryts.
+  stopSystemBtn.onclick = () => {
+    if (!systemRecording && !systemCtx) return;
+    session++;
     systemRecording = false;
-    startSystemBtn.disabled = false;
+    pendingChunks = [];
+
     stopSystemBtn.disabled = true;
+    startSystemBtn.disabled = false;
     statusEl.classList.remove('rec');
-    statusEl.textContent = 'Avslutar livetext...';
-
-    try { systemProcessor.disconnect(); } catch (_) {}
-    try { systemSource.disconnect(); } catch (_) {}
-    try { systemGain.disconnect(); } catch (_) {}
-    if (systemCtx) { try { await systemCtx.close(); } catch (_) {} systemCtx = null; }
-    if (systemStream) { systemStream.getTracks().forEach(t => t.stop()); systemStream = null; }
-
-    // Vänta in att loopen hinner transkribera sista biten
-    const waitStart = Date.now();
-    while (systemLoopRunning && Date.now() - waitStart < 15000) {
-      await sleep(200);
-    }
-
-    sysProgress.textContent = '';
     statusEl.textContent = 'Stoppad';
-  }
+    sysProgress.textContent = '';
 
-  stopSystemBtn.onclick = stopSystemLive;
+    // Städa upp i bakgrunden
+    (async () => {
+      try { if (systemProcessor) systemProcessor.onaudioprocess = null; } catch (_) {}
+      try { if (systemProcessor) systemProcessor.disconnect(); } catch (_) {}
+      try { if (systemSource) systemSource.disconnect(); } catch (_) {}
+      try { if (systemGain) systemGain.disconnect(); } catch (_) {}
+      if (systemCtx) { try { await systemCtx.close(); } catch (_) {} systemCtx = null; }
+      if (systemStream) { systemStream.getTracks().forEach(t => t.stop()); systemStream = null; }
+    })();
+  };
 
   // ---- Översättning (lexikonbaserad, svenska som bas) ----
   const LEX = {
